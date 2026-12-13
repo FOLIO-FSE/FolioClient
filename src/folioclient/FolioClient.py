@@ -1570,13 +1570,6 @@ class FolioClient:
             temp_res = self.folio_get(path, key, query_params=query_params, headers=headers)
             yield from temp_res
 
-        # Final fetch (handles edge case)
-        offset += 1
-        final_query_params = self._construct_query_parameters(
-            query=query, limit=limit, offset=offset * limit, no_cql=no_cql, **kwargs
-        )
-        yield from self.folio_get(path, key, query_params=final_query_params, headers=headers)
-
     async def folio_get_all_async(
         self,
         path: str,
@@ -1670,17 +1663,6 @@ class FolioClient:
             )
             for item in temp_res:
                 yield item
-
-        # Final fetch (handles edge case)
-        offset += 1
-        final_query_params = self._construct_query_parameters(
-            query=query, limit=limit, offset=offset * limit, no_cql=no_cql, **kwargs
-        )
-        final_res = await self.folio_get_async(
-            path, key, query_params=final_query_params, headers=headers
-        )
-        for item in final_res:
-            yield item
 
     @use_client_session_with_generator
     def _folio_get_all_by_id_offset(
