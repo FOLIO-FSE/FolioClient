@@ -1283,7 +1283,7 @@ class TestCustomHeaders:
 
     def test_folio_get_all_applies_headers_to_every_page(self, mock_ecs_check):
         """Regression test: _folio_get_all must apply custom headers to the initial
-        fetch, every loop-iteration fetch, and the final edge-case fetch, and must
+        fetch and every loop-iteration fetch, and must
         never leak the headers dict into query_params."""
         with folio_auth_patcher():
             fc = FolioClient("https://example.com", "test_tenant", "user", "pass")
@@ -1298,7 +1298,7 @@ class TestCustomHeaders:
             )
 
             assert results == [{"id": "1"}, {"id": "2"}, {"id": "3"}]
-            assert len(calls) == 3
+            assert len(calls) == 2
             for call in calls:
                 assert call["headers"] == custom_headers
                 assert "headers" not in (call["query_params"] or {})
@@ -1320,7 +1320,7 @@ class TestCustomHeaders:
             ]
 
             assert results == [{"id": "1"}, {"id": "2"}, {"id": "3"}]
-            assert len(calls) == 3
+            assert len(calls) == 2
             for call in calls:
                 assert call["headers"] == custom_headers
                 assert "headers" not in (call["query_params"] or {})
