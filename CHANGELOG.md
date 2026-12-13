@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.1.1
+
+### Fixed
+- The offset-based pagination path of `folio_get_all` / `folio_get_all_async` (used with `no_cql=True` or a query not sorted by id) no longer makes an unnecessary trailing request after the last page. Each call now costs one fewer round-trip, matching the id-offset path. Fixes [#153](https://github.com/FOLIO-FSE/FolioClient/issues/153).
+
 ## v1.1.0
 
 ### Removed
