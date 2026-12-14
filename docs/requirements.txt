@@ -5,8 +5,8 @@ accessible-pygments==0.0.5
     # via pydata-sphinx-theme
 alabaster==1.0.0
     # via sphinx
-anyio==4.16.0
-    # via httpx
+anyio==4.16.0 ; sys_platform != 'emscripten'
+    # via httpx2
 babel==2.19.0
     # via
     #   pydata-sphinx-theme
@@ -14,10 +14,7 @@ babel==2.19.0
 beautifulsoup4==4.15.0
     # via pydata-sphinx-theme
 certifi==2026.11.20
-    # via
-    #   httpcore
-    #   httpx
-    #   requests
+    # via requests
 charset-normalizer==3.5.3
     # via requests
 colorama==0.4.6 ; sys_platform == 'win32'
@@ -32,16 +29,18 @@ docutils==0.23.1 ; python_full_version >= '3.13'
     #   myst-parser
     #   pydata-sphinx-theme
     #   sphinx
-h11==0.16.0
-    # via httpcore
-httpcore==1.0.9
-    # via httpx
-httpx==0.29.0
+h11==0.16.0 ; sys_platform != 'emscripten'
+    # via httpcore2
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
+    # via httpx2
+httpx2==2.18.1
     # via folioclient
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
 idna==3.22
     # via
     #   anyio
-    #   httpx
+    #   httpx2
     #   requests
 imagesize==2.0.1
     # via sphinx
@@ -124,10 +123,15 @@ sphinxcontrib-serializinghtml==2.0.0
     # via sphinx
 tenacity==9.2.1
     # via folioclient
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   anyio
     #   beautifulsoup4
+    #   httpx2
 tzdata==2026.6
     # via python-dateutil
 urllib3==2.8.1

@@ -7,7 +7,7 @@ from functools import wraps
 from http import HTTPStatus
 from typing import Awaitable, Callable, ParamSpec, TypeVar, overload
 
-import httpx
+import httpx2
 from tenacity import (
     retry,
     stop_after_attempt,
@@ -28,9 +28,9 @@ logger = logging.getLogger(__name__)
 # Retry condition functions
 def should_retry_server_error(exception: Exception) -> bool:
     """Check if exception is a retryable server error."""
-    if isinstance(exception, httpx.ConnectError):
+    if isinstance(exception, httpx2.ConnectError):
         return True
-    if isinstance(exception, httpx.HTTPStatusError):
+    if isinstance(exception, httpx2.HTTPStatusError):
         return exception.response.status_code in [502, 503, 504]
     return False
 
@@ -274,7 +274,7 @@ def handle_remote_protocol_error(
 
 def handle_remote_protocol_error(func):
     """
-    Decorator to catch httpx.RemoteProtocolError, recreate the httpx.Client,
+    Decorator to catch httpx2.RemoteProtocolError, recreate the httpx2.Client,
     and retry the request. Works with both sync and async methods.
     """
 
@@ -282,8 +282,8 @@ def handle_remote_protocol_error(func):
     def sync_wrapper(self, *args, **kwargs):
         try:
             return func(self, *args, **kwargs)
-        except httpx.RemoteProtocolError:
-            logging.warning("Caught httpx.RemoteProtocolError. Recreate httpx.Client and retry.")
+        except httpx2.RemoteProtocolError:
+            logging.warning("Caught httpx2.RemoteProtocolError. Recreate httpx2.Client and retry.")
             # Close the existing client if it exists
             if (
                 hasattr(self, "httpx_client")
@@ -291,7 +291,7 @@ def handle_remote_protocol_error(func):
                 and not self.httpx_client.is_closed
             ):
                 self.httpx_client.close()
-            # Recreate the httpx.Client
+            # Recreate the httpx2.Client
             self.httpx_client = self.get_folio_http_client()
             # Retry the request
             return func(self, *args, **kwargs)
@@ -300,9 +300,9 @@ def handle_remote_protocol_error(func):
     async def async_wrapper(self, *args, **kwargs):
         try:
             return await func(self, *args, **kwargs)
-        except httpx.RemoteProtocolError:
+        except httpx2.RemoteProtocolError:
             logging.warning(
-                "Caught httpx.RemoteProtocolError. Recreate httpx.AsyncClient and retry."
+                "Caught httpx2.RemoteProtocolError. Recreate httpx2.AsyncClient and retry."
             )
             # Close the existing async client if it exists
             if (
@@ -311,7 +311,7 @@ def handle_remote_protocol_error(func):
                 and not self.httpx_async_client.is_closed
             ):
                 await self.httpx_async_client.aclose()
-            # Recreate the httpx.AsyncClient
+            # Recreate the httpx2.AsyncClient
             self.httpx_async_client = self.get_folio_http_client_async()
             # Retry the request
             return await func(self, *args, **kwargs)
@@ -325,8 +325,8 @@ def handle_remote_protocol_error(func):
 
 def use_client_session_with_generator(func):
     """
-    Decorator to use or create an httpx.Client session for the FolioClient
-    if one is not already created or the existing httpx.Client is closed
+    Decorator to use or create an httpx2.Client session for the FolioClient
+    if one is not already created or the existing httpx2.Client is closed
 
     This decorator assumes it is decorating an instance method on a FolioClient object
     """
@@ -383,8 +383,8 @@ def use_client_session(
 
 def use_client_session(func):
     """
-    Decorator to use or create an httpx.Client session for the FolioClient
-    if one is not already created or the existing httpx.Client is closed
+    Decorator to use or create an httpx2.Client session for the FolioClient
+    if one is not already created or the existing httpx2.Client is closed
     """
 
     @wraps(func)

@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v2.0.0
+
+### Changed (breaking)
+- Replaced the `httpx` dependency with [`httpx2`](https://github.com/pydantic/httpx2) (`httpx2>=2.18.1`). Closes [#157](https://github.com/FOLIO-FSE/FolioClient/issues/157). There is no compatibility period.
+  - Clients returned by `FolioClient.get_folio_http_client` and `get_folio_http_client_async` are now `httpx2.Client` / `httpx2.AsyncClient`. `FolioAuth` is an `httpx2.Auth` subclass.
+  - Exception handling: change `except httpx.X` to `except httpx2.X` (for example `httpx2.HTTPStatusError`, `httpx2.ConnectError`).
+  - Timeouts: pass an `httpx2.Timeout`, a float, or a dict. Passing an `httpx.Timeout` raises a clear `TypeError`.
+  - TLS: `ssl_verify=True` now uses the operating system trust store (via `truststore`) instead of the `certifi` bundle. `SSL_CERT_FILE` / `SSL_CERT_DIR` are still honored, and a custom `ssl.SSLContext` (for example `ssl.create_default_context(cafile=...)`) still works for private CAs. On Python 3.13+, httpx2 also applies stricter certificate validation.
+
+Migration:
+```python
+# before
+import httpx
+folio = FolioClient(..., http_timeout=httpx.Timeout(10.0))
+# after
+import httpx2
+folio = FolioClient(..., http_timeout=httpx2.Timeout(10.0))
+```
+
 ## v1.1.1
 
 ### Fixed

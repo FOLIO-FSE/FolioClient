@@ -13,7 +13,7 @@ client = FolioClient(
     folio_url="https://your-folio-instance.com",
     tenant="your_tenant",
     username="your_username",
-    password="your_password"
+    password="your_password",
 )
 ```
 :::{note}
@@ -30,7 +30,7 @@ FolioClient uses FOLIO's token-based authentication system:
 4. **Session Management**: Tokens are managed transparently across sync and async operations
 
 :::{note}
-The auth flow will attempt to reauthenticate (using credentials provided when instantiating the FolioClient instance) one minute before the token's original expiration time **or** whenever it receives a `401 (UNAUTHORIZED)` response from FOLIO in response to an `httpx.Request` and then resubmit the request that raised the `401`. `403 (FORBIDDEN)` errors are handled by the [new retry handling](./retry_configuration.md).
+The auth flow will attempt to reauthenticate (using credentials provided when instantiating the FolioClient instance) one minute before the token's original expiration time **or** whenever it receives a `401 (UNAUTHORIZED)` response from FOLIO in response to an `httpx2.Request` and then resubmit the request that raised the `401`. `403 (FORBIDDEN)` errors are handled by the [new retry handling](./retry_configuration.md).
 :::
 
 ### Token Lifecycle
@@ -71,7 +71,7 @@ client = FolioClient(
     folio_url=os.getenv("FOLIO_URL"),
     tenant=os.getenv("FOLIO_TENANT"),
     username=os.getenv("FOLIO_USERNAME"),
-    password=os.getenv("FOLIO_PASSWORD")
+    password=os.getenv("FOLIO_PASSWORD"),
 )
 ```
 
@@ -98,6 +98,24 @@ with open("config.yml") as f:
 client = FolioClient(**config["folio"])
 ```
 
+## TLS / SSL Verification
+
+`ssl_verify` controls certificate verification for every request FolioClient makes:
+
+- `True` (default): verify using the operating system trust store (via `truststore`). The `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables are honored.
+- `False`: disable verification (not recommended).
+- `ssl.SSLContext`: full control, for example to trust a private CA:
+
+```python
+import ssl
+from folioclient import FolioClient
+
+ctx = ssl.create_default_context(cafile="/path/to/private-ca.pem")
+folio = FolioClient(gateway_url, tenant, username, password, ssl_verify=ctx)
+```
+
+> FolioClient 2.0.0+ uses `httpx2`, which no longer ships the `certifi` bundle. Hosts that verified only through certifi may need the CA added to the system store or passed via `SSL_CERT_FILE`.
+
 ## Permission Requirements
 
 Your FOLIO user account needs appropriate capabilities (Eureka FOLIO) or permissions (Okapi FOLIO) for the operations you want to perform:
@@ -116,31 +134,31 @@ Your FOLIO user account needs appropriate capabilities (Eureka FOLIO) or permiss
 ### Invalid Credentials
 
 ```python
-import httpx
+import httpx2
 
 try:
     client = FolioClient(...)
     users = client.folio_get("/users", "users")
-except httpx.HTTPStatusError as e:
+except httpx2.HTTPStatusError as e:
     if e.response.status_code == 401:
         print("Authentication failed - check credentials")
     elif e.response.status_code == 403:
         print("Access denied - check permissions")
 ```
 ```{note}
-`FolioClient` provides a [set of custom exceptions](./api/exceptions.md) that are raised when an HTTP error occurs that are more granular than those provide by httpx. However, each is derived from a parent `httpx` exception. For example, `folioclient.FolioAuthenticationError` is raised when an `httpx.HTTPStatusError` occurs with a `401` status, while a `folioclient.FolioPermissionError` is raised for a `403`.
+`FolioClient` provides a [set of custom exceptions](./api/exceptions.md) that are raised when an HTTP error occurs that are more granular than those provide by httpx2. However, each is derived from a parent `httpx2` exception. For example, `folioclient.FolioAuthenticationError` is raised when an `httpx2.HTTPStatusError` occurs with a `401` status, while a `folioclient.FolioPermissionError` is raised for a `403`.
 ```
 ### Network Issues
 
 ```python
-import httpx
+import httpx2
 
 try:
     client = FolioClient(...)
     users = client.folio_get("/users", "users")
-except httpx.ConnectError:
+except httpx2.ConnectError:
     print("Cannot connect to FOLIO instance")
-except httpx.TimeoutException:
+except httpx2.TimeoutException:
     print("Request timed out")
 ```
 
@@ -198,14 +216,15 @@ Authentication works the same way with async operations:
 import asyncio
 from folioclient import FolioClient
 
+
 async def main():
     async with FolioClient(...) as client:
-    
         # Authentication happens on first async call
         users = await client.folio_get_async("/users", "users")
 
         # Subsequent calls use stored token
         groups = await client.folio_get_async("/groups", "usergroups")
+
 
 asyncio.run(main())
 ```

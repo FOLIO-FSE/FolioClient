@@ -25,15 +25,15 @@ def folio_auth_patcher():
     # Instead of trying to mock the whole class, patch the problematic methods
     # This is more reliable as it doesn't deal with import timing issues
     from datetime import datetime, timezone, timedelta
-    import httpx
+    import httpx2
     
     mock_token = Mock()
     mock_token.auth_token = "test-token"
     mock_token.refresh_token = "test-refresh-token"
     # Set expires_at to a future datetime to avoid expiration issues
     mock_token.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-    # Mock cookies as an httpx.Cookies object (which is iterable)
-    mock_token.cookies = httpx.Cookies()
+    # Mock cookies as an httpx2.Cookies object (which is iterable)
+    mock_token.cookies = httpx2.Cookies()
     mock_token.cookies.set("folioAccessToken", "test-token")
     mock_token.cookies.set("folioRefreshToken", "test-refresh-token")
     
@@ -45,7 +45,7 @@ def folio_auth_patcher():
 @contextmanager  
 def httpx_client_patcher(sync_factory, async_factory=None):
     """
-    Context manager for patching httpx.Client and AsyncClient.
+    Context manager for patching httpx2.Client and AsyncClient.
     
     Args:
         sync_factory: A callable that returns a mock sync client
@@ -58,9 +58,9 @@ def httpx_client_patcher(sync_factory, async_factory=None):
         with httpx_client_patcher(my_sync_client):
             # Test code here
     """
-    patches = [patch('httpx.Client', sync_factory)]
+    patches = [patch('httpx2.Client', sync_factory)]
     if async_factory:
-        patches.append(patch('httpx.AsyncClient', async_factory))
+        patches.append(patch('httpx2.AsyncClient', async_factory))
     
     # Stack the patches
     for p in patches:

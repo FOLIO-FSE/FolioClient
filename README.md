@@ -301,7 +301,7 @@ except FolioValidationError as e:
     print(f"Status: {e.response.status_code}")
     print(f"Error details: {e.response.text}")
     print(f"Request URL: {e.request.url}")
-    print(f"Original cause: {e.__cause__}")  # Original httpx exception
+    print(f"Original cause: {e.__cause__}")  # Original httpx2 exception
 ```
 
 ### Custom Exception Handling with Decorator
@@ -310,12 +310,12 @@ For custom functions, use the `@folio_errors` decorator to automatically convert
 ```Python
 from folioclient.exceptions import folio_errors
 from folioclient import FolioAuthenticationError
-import httpx
+import httpx2
 
 @folio_errors  
 def custom_folio_request():
-    # Any httpx.HTTPStatusError will be converted to appropriate FOLIO exception
-    response = httpx.get("https://folio-instance.org/some-endpoint")
+    # Any httpx2.HTTPStatusError will be converted to appropriate FOLIO exception
+    response = httpx2.get("https://folio-instance.org/some-endpoint")
     response.raise_for_status()
     return response.json()
 
@@ -375,7 +375,7 @@ FOLIOCLIENT_HTTP_TIMEOUT=60 # (applies to all timeout types, default: None - unl
 ```python
 # Constructor timeout configuration:
 from folioclient import FolioClient
-import httpx
+import httpx2
 
 # No timeout parameter - uses environment variables if set
 client = FolioClient(
@@ -386,7 +386,7 @@ client = FolioClient(
 # Explicit timeout=None - ignores all environment variables
 client = FolioClient(
     "https://folio.example.com", "tenant", "user", "pass",
-    timeout=None  # Forces httpx defaults, ignores environment
+    timeout=None  # Forces httpx2 defaults, ignores environment
 )
 
 # Single timeout value
@@ -406,8 +406,8 @@ client = FolioClient(
     }
 )
 
-# httpx.Timeout object
-timeout_obj = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=10.0)
+# httpx2.Timeout object
+timeout_obj = httpx2.Timeout(connect=15.0, read=180.0, write=30.0, pool=10.0)
 client = FolioClient(
     "https://folio.example.com", "tenant", "user", "pass",
     timeout=timeout_obj

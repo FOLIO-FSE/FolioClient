@@ -14,13 +14,13 @@
 ```python
 from folioclient import FolioClient
 from folioclient.exceptions import FolioClientClosed, FolioClientException
-import httpx
+import httpx2
 
 client = FolioClient(...)
 
 try:
     users = client.folio_get("/users", "users")
-except httpx.HTTPStatusError as e:
+except httpx2.HTTPStatusError as e:
     print(f"HTTP error: {e.response.status_code}")
 except FolioClientClosed:
     print("Client has been closed")

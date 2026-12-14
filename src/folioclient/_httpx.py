@@ -7,17 +7,17 @@ import os
 import threading
 import time
 import weakref
-import httpx
+import httpx2
 
 from dataclasses import dataclass
 from dateutil.parser import isoparse
 from http import HTTPStatus
 from typing import TYPE_CHECKING, NamedTuple, Optional
 
-try:  # pragma: no cover - depends on the installed httpx internals
-    from httpx._multipart import MultipartStream as _MultipartStream
+try:  # pragma: no cover - depends on the installed httpx2 internals
+    from httpx2._multipart import MultipartStream as _MultipartStream
 except ImportError:  # pragma: no cover
-    # If httpx moves this, _request_is_replayable degrades to treating multipart as
+    # If httpx2 moves this, _request_is_replayable degrades to treating multipart as
     # non-replayable, which costs a retry rather than corrupting a request body.
     _MultipartStream = None
 
@@ -38,7 +38,7 @@ class FolioConnectionParameters:
         username (str): The username for authentication.
         password (str): The password for authentication.
         ssl_verify (bool): Whether to verify SSL certificates.
-        timeout (httpx.Timeout | None): Configured timeout object for HTTP requests,
+        timeout (httpx2.Timeout | None): Configured timeout object for HTTP requests,
             or None for unlimited timeout (default behavior)
     """
 
@@ -47,14 +47,14 @@ class FolioConnectionParameters:
     username: str
     password: str
     ssl_verify: bool | ssl.SSLContext
-    timeout: httpx.Timeout
+    timeout: httpx2.Timeout
 
 
-class FolioAuth(httpx.Auth):
+class FolioAuth(httpx2.Auth):
     """Custom authentication class to support FOLIO authentication tokens and RTR
 
     This class supports both Okapi and Eureka-based FOLIO systems.
-    Works with both synchronous and asynchronous httpx clients.
+    Works with both synchronous and asynchronous httpx2 clients.
     """
 
     _UNREPLAYABLE_401_MESSAGE = (
@@ -72,7 +72,7 @@ class FolioAuth(httpx.Auth):
         refresh_token: Optional[str]
         expires_at: Optional[datetime]
         refresh_token_expires_at: Optional[datetime]
-        cookies: Optional[httpx.Cookies]
+        cookies: Optional[httpx2.Cookies]
 
     def __init__(self, params: FolioConnectionParameters):
         self._params = params
@@ -88,7 +88,7 @@ class FolioAuth(httpx.Auth):
         # That is why _get_async_lock does not use it. See _get_async_lock.
         #
         # WHY RLock WHEN NOTHING NESTS? Nothing does, and nothing should: every holder
-        # calls only _do_sync_auth, which builds a bare httpx.Client with no auth
+        # calls only _do_sync_auth, which builds a bare httpx2.Client with no auth
         # attached and so cannot re-enter this flow, and every `yield request` sits
         # outside the locked region so no caller-supplied code (event hooks, custom
         # transports) runs while it is held. The reentrancy is purely a safety net.
@@ -196,9 +196,9 @@ class FolioAuth(httpx.Auth):
         self.tenant_id = self._params.tenant_id
 
     def sync_auth_flow(
-        self, request: httpx.Request
-    ) -> "Generator[httpx.Request, httpx.Response, None]":
-        """Synchronous authentication flow for httpx.Client"""
+        self, request: httpx2.Request
+    ) -> "Generator[httpx2.Request, httpx2.Response, None]":
+        """Synchronous authentication flow for httpx2.Client"""
         token_used = self._ensure_sync_token()
         self._set_auth_cookies_on_request(request, token_used)
 
@@ -227,7 +227,7 @@ class FolioAuth(httpx.Auth):
             if retry_response.status_code == HTTPStatus.UNAUTHORIZED:
                 # Ensure response body is available to callers inspecting exception.response.text
                 retry_response.read()
-                raise httpx.HTTPStatusError(
+                raise httpx2.HTTPStatusError(
                     "Authentication failed after token refresh."
                     " Check credentials and authorization.",
                     request=request,
@@ -249,9 +249,9 @@ class FolioAuth(httpx.Auth):
                 retry_response.raise_for_status()  # Raise 403 if still forbidden after retry
 
     async def async_auth_flow(
-        self, request: httpx.Request
-    ) -> "AsyncGenerator[httpx.Request, httpx.Response]":
-        """Asynchronous authentication flow for httpx.AsyncClient"""
+        self, request: httpx2.Request
+    ) -> "AsyncGenerator[httpx2.Request, httpx2.Response]":
+        """Asynchronous authentication flow for httpx2.AsyncClient"""
         token_used = await self._ensure_async_token()
         self._set_auth_cookies_on_request(request, token_used)
 
@@ -277,7 +277,7 @@ class FolioAuth(httpx.Auth):
             if retry_response.status_code == HTTPStatus.UNAUTHORIZED:
                 # Ensure response body is available to callers inspecting exception.response.text
                 await retry_response.aread()
-                raise httpx.HTTPStatusError(
+                raise httpx2.HTTPStatusError(
                     "Authentication failed after token refresh."
                     " Check credentials and authorization.",
                     request=request,
@@ -308,7 +308,7 @@ class FolioAuth(httpx.Auth):
         }
         auth_data = {"username": self._params.username, "password": self._params.password}
 
-        with httpx.Client(timeout=self._params.timeout, verify=self._params.ssl_verify) as client:
+        with httpx2.Client(timeout=self._params.timeout, verify=self._params.ssl_verify) as client:
             logger.debug("Authenticating synchronously with URL: %s", auth_url)
             response = client.post(auth_url, json=auth_data, headers=headers)
             response.raise_for_status()
@@ -324,7 +324,7 @@ class FolioAuth(httpx.Auth):
         }
         auth_data = {"username": self._params.username, "password": self._params.password}
 
-        async with httpx.AsyncClient(
+        async with httpx2.AsyncClient(
             timeout=self._params.timeout, verify=self._params.ssl_verify
         ) as client:
             logger.debug("Authenticating asynchronously with URL: %s", auth_url)
@@ -333,7 +333,7 @@ class FolioAuth(httpx.Auth):
             return self._token_from_response(response)
 
     @classmethod
-    def _token_from_response(cls, response: httpx.Response) -> _Token:
+    def _token_from_response(cls, response: httpx2.Response) -> _Token:
         """Build a _Token from an /authn/login-with-expiry response.
 
         Shared by the sync and async auth methods so that the response parsing --
@@ -386,7 +386,7 @@ class FolioAuth(httpx.Auth):
         return parsed
 
     def _set_auth_cookies_on_request(
-        self, request: httpx.Request, token: Optional[_Token] = None
+        self, request: httpx2.Request, token: Optional[_Token] = None
     ) -> None:
         """Set authentication cookies on request, overriding any existing FOLIO auth cookies
 
@@ -451,13 +451,13 @@ class FolioAuth(httpx.Auth):
         )
 
     @staticmethod
-    def _request_is_replayable(request: httpx.Request) -> bool:
+    def _request_is_replayable(request: httpx2.Request) -> bool:
         """Return True if this request's body can safely be sent a second time.
 
-        Retrying means yielding the same httpx.Request again, which re-iterates
-        request.stream. Whether that is safe depends on which stream httpx chose:
+        Retrying means yielding the same httpx2.Request again, which re-iterates
+        request.stream. Whether that is safe depends on which stream httpx2 chose:
 
-        - bytes / json / form data -> ByteStream, and httpx sets request._content.
+        - bytes / json / form data -> ByteStream, and httpx2 sets request._content.
           The body lives in memory, so re-iteration replays it. Safe.
         - multipart (files=) -> MultipartStream, and _content is NOT set. It is still
           replayable, because FileField.render_data seeks each file back to 0 on every
@@ -470,7 +470,7 @@ class FolioAuth(httpx.Auth):
           .read() at EOF yields b"", so the retry silently becomes a zero-length
           POST/PUT that the caller believes carried a full body.
 
-        CARE POINT: this is written as an allowlist on purpose. If an httpx internal
+        CARE POINT: this is written as an allowlist on purpose. If an httpx2 internal
         changes and we get it wrong, the failure is "we skip a retry we could have
         done" (harmless) rather than "we send a truncated body" (data loss). Do not
         invert it into a denylist on IteratorByteStream for brevity.

@@ -4,7 +4,7 @@ import inspect
 import pytest
 from unittest.mock import Mock
 
-import httpx
+import httpx2
 
 from folioclient.exceptions import (
     # Base exceptions
@@ -62,29 +62,29 @@ class TestConnectionErrors:
     """Test connection-related exceptions."""
     
     def test_folio_connection_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioConnectionError("Connection failed", request=request)
         assert exc.message == "Connection failed"
         assert exc.request == request
         assert str(exc) == "FOLIO connection error: Connection failed"
     
     def test_folio_system_unavailable_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioSystemUnavailableError("System down", request=request)
         assert str(exc) == "FOLIO system unavailable: System down"
     
     def test_folio_timeout_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioTimeoutError("Request timeout", request=request)
         assert str(exc) == "FOLIO request timeout: Request timeout"
     
     def test_folio_protocol_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioProtocolError("Protocol issue", request=request)
         assert str(exc) == "FOLIO protocol error: Protocol issue"
     
     def test_folio_network_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioNetworkError("Network issue", request=request)
         assert str(exc) == "FOLIO network error: Network issue"
 
@@ -93,8 +93,8 @@ class TestHTTPErrors:
     """Test HTTP status-related exceptions."""
     
     def setup_method(self):
-        self.request = Mock(spec=httpx.Request)
-        self.response = Mock(spec=httpx.Response)
+        self.request = Mock(spec=httpx2.Request)
+        self.response = Mock(spec=httpx2.Response)
         self.response.status_code = 500
     
     def test_folio_http_error(self):
@@ -169,12 +169,12 @@ class TestErrorDetailExtraction:
     """Test error detail extraction from responses."""
     
     def test_get_error_detail_with_text(self):
-        response = Mock(spec=httpx.Response)
+        response = Mock(spec=httpx2.Response)
         response.text = "Error message"
         assert _get_error_detail(response) == "Error message"
     
     def test_get_error_detail_empty_text(self):
-        response = Mock(spec=httpx.Response)
+        response = Mock(spec=httpx2.Response)
         response.text = ""
         assert _get_error_detail(response) == "No error details in response"
     
@@ -182,12 +182,12 @@ class TestErrorDetailExtraction:
         assert _get_error_detail(None) == "No response available"
     
     def test_get_error_detail_exception(self):
-        response = Mock(spec=httpx.Response)
+        response = Mock(spec=httpx2.Response)
         response.text = Mock(side_effect=Exception("Text error"))
         assert _get_error_detail(response) == "Unable to read error details from response"
     
     def test_get_error_detail_long_text(self):
-        response = Mock(spec=httpx.Response)
+        response = Mock(spec=httpx2.Response)
         response.text = "x" * 600  # Long text
         result = _get_error_detail(response)
         assert len(result) == 503  # 500 + "..."
@@ -198,51 +198,51 @@ class TestConnectionErrorMessage:
     """Test connection error message fallback logic."""
 
     def test_returns_message_when_present(self):
-        request = Mock(spec=httpx.Request)
-        error = httpx.ReadError("Connection reset by peer", request=request)
+        request = Mock(spec=httpx2.Request)
+        error = httpx2.ReadError("Connection reset by peer", request=request)
         assert _get_connection_error_message(error) == "Connection reset by peer"
 
     def test_falls_back_to_class_and_url_when_empty(self):
-        request = Mock(spec=httpx.Request)
-        request.url = httpx.URL("https://folio.example.com/users")
-        error = httpx.ReadError("", request=request)
+        request = Mock(spec=httpx2.Request)
+        request.url = httpx2.URL("https://folio.example.com/users")
+        error = httpx2.ReadError("", request=request)
         result = _get_connection_error_message(error)
         assert result == "ReadError on https://folio.example.com/users"
 
     def test_falls_back_to_class_and_url_when_whitespace(self):
-        request = Mock(spec=httpx.Request)
-        request.url = httpx.URL("https://folio.example.com/items")
-        error = httpx.WriteError("   ", request=request)
+        request = Mock(spec=httpx2.Request)
+        request.url = httpx2.URL("https://folio.example.com/items")
+        error = httpx2.WriteError("   ", request=request)
         result = _get_connection_error_message(error)
         assert result == "WriteError on https://folio.example.com/items"
 
 
 class TestCreateFolioException:
-    """Test exception creation from httpx errors."""
+    """Test exception creation from httpx2 errors."""
     
     def setup_method(self):
-        self.request = Mock(spec=httpx.Request)
-        self.response = Mock(spec=httpx.Response)
+        self.request = Mock(spec=httpx2.Request)
+        self.response = Mock(spec=httpx2.Response)
     
     def test_create_connection_error(self):
-        original_error = httpx.ConnectError("Connection failed", request=self.request)
+        original_error = httpx2.ConnectError("Connection failed", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioSystemUnavailableError)
         assert folio_error.request == self.request
     
     def test_create_timeout_error(self):
-        original_error = httpx.TimeoutException("Timeout", request=self.request)
+        original_error = httpx2.TimeoutException("Timeout", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioTimeoutError)
     
     def test_create_protocol_error(self):
-        original_error = httpx.RemoteProtocolError("Protocol error", request=self.request)
+        original_error = httpx2.RemoteProtocolError("Protocol error", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioProtocolError)
     
     def test_create_unknown_connection_error(self):
         # Create a custom RequestError that's not in our mapping
-        class CustomRequestError(httpx.RequestError):
+        class CustomRequestError(httpx2.RequestError):
             pass
         
         original_error = CustomRequestError("Unknown error", request=self.request)
@@ -251,61 +251,61 @@ class TestCreateFolioException:
         assert "Unknown error" in str(folio_error)
 
     def test_create_read_timeout_maps_to_folio_timeout(self):
-        """httpx.ReadTimeout is a subclass of TimeoutException and should map to FolioTimeoutError."""
-        original_error = httpx.ReadTimeout("Read timed out", request=self.request)
+        """httpx2.ReadTimeout is a subclass of TimeoutException and should map to FolioTimeoutError."""
+        original_error = httpx2.ReadTimeout("Read timed out", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioTimeoutError)
         assert "Read timed out" in str(folio_error)
 
     def test_create_connect_timeout_maps_to_folio_timeout(self):
-        """httpx.ConnectTimeout is a subclass of both ConnectError and TimeoutException."""
-        original_error = httpx.ConnectTimeout("Connect timed out", request=self.request)
+        """httpx2.ConnectTimeout is a subclass of both ConnectError and TimeoutException."""
+        original_error = httpx2.ConnectTimeout("Connect timed out", request=self.request)
         folio_error = _create_folio_exception(original_error)
         # ConnectTimeout is a subclass of ConnectError, which maps to FolioSystemUnavailableError
         assert isinstance(folio_error, (FolioSystemUnavailableError, FolioTimeoutError))
 
     def test_create_pool_timeout_maps_to_folio_timeout(self):
-        """httpx.PoolTimeout is a subclass of TimeoutException and should map to FolioTimeoutError."""
-        original_error = httpx.PoolTimeout("Pool timed out", request=self.request)
+        """httpx2.PoolTimeout is a subclass of TimeoutException and should map to FolioTimeoutError."""
+        original_error = httpx2.PoolTimeout("Pool timed out", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioTimeoutError)
         assert "Pool timed out" in str(folio_error)
 
     def test_create_read_error_maps_to_folio_network_error(self):
-        """httpx.ReadError is a subclass of NetworkError and should map to FolioNetworkError."""
-        original_error = httpx.ReadError("Read failed", request=self.request)
+        """httpx2.ReadError is a subclass of NetworkError and should map to FolioNetworkError."""
+        original_error = httpx2.ReadError("Read failed", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioNetworkError)
         assert "Read failed" in str(folio_error)
 
     def test_create_write_error_maps_to_folio_network_error(self):
-        """httpx.WriteError is a subclass of NetworkError and should map to FolioNetworkError."""
-        original_error = httpx.WriteError("Write failed", request=self.request)
+        """httpx2.WriteError is a subclass of NetworkError and should map to FolioNetworkError."""
+        original_error = httpx2.WriteError("Write failed", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioNetworkError)
         assert "Write failed" in str(folio_error)
 
     def test_create_local_protocol_error_maps_to_generic_connection(self):
-        """httpx.LocalProtocolError is not a subclass of RemoteProtocolError or NetworkError,
+        """httpx2.LocalProtocolError is not a subclass of RemoteProtocolError or NetworkError,
         so it correctly falls back to generic FolioConnectionError."""
-        original_error = httpx.LocalProtocolError("Local protocol issue", request=self.request)
+        original_error = httpx2.LocalProtocolError("Local protocol issue", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioConnectionError)
         assert "Local protocol issue" in str(folio_error)
 
     def test_create_empty_message_network_error(self):
-        """httpx subclasses with empty messages get a meaningful fallback."""
-        self.request.url = httpx.URL("https://folio.example.com/users")
-        original_error = httpx.ReadError("", request=self.request)
+        """httpx2 subclasses with empty messages get a meaningful fallback."""
+        self.request.url = httpx2.URL("https://folio.example.com/users")
+        original_error = httpx2.ReadError("", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioNetworkError)
         assert "ReadError" in folio_error.message
         assert "folio.example.com" in folio_error.message
 
     def test_create_empty_message_timeout_error(self):
-        """httpx timeout with empty message gets a meaningful fallback."""
-        self.request.url = httpx.URL("https://folio.example.com/inventory")
-        original_error = httpx.ReadTimeout("", request=self.request)
+        """httpx2 timeout with empty message gets a meaningful fallback."""
+        self.request.url = httpx2.URL("https://folio.example.com/inventory")
+        original_error = httpx2.ReadTimeout("", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioTimeoutError)
         assert "ReadTimeout" in folio_error.message
@@ -313,10 +313,10 @@ class TestCreateFolioException:
 
     def test_create_empty_message_fallback_connection_error(self):
         """Unknown connection errors with empty messages also get a meaningful fallback."""
-        class CustomRequestError(httpx.RequestError):
+        class CustomRequestError(httpx2.RequestError):
             pass
 
-        self.request.url = httpx.URL("https://folio.example.com/test")
+        self.request.url = httpx2.URL("https://folio.example.com/test")
         original_error = CustomRequestError("", request=self.request)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioConnectionError)
@@ -326,7 +326,7 @@ class TestCreateFolioException:
     def test_create_http_status_error_401(self):
         self.response.status_code = 401
         self.response.text = "Unauthorized"
-        original_error = httpx.HTTPStatusError("Unauthorized", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Unauthorized", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioAuthenticationError)
         assert folio_error.response == self.response
@@ -334,21 +334,21 @@ class TestCreateFolioException:
     def test_create_http_status_error_404(self):
         self.response.status_code = 404
         self.response.text = "Not found"
-        original_error = httpx.HTTPStatusError("Not found", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Not found", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioResourceNotFoundError)
     
     def test_create_http_status_error_500(self):
         self.response.status_code = 500
         self.response.text = "Internal error"
-        original_error = httpx.HTTPStatusError("Internal error", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Internal error", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioInternalServerError)
     
     def test_create_generic_4xx_error(self):
         self.response.status_code = 418  # I'm a teapot
         self.response.text = "Teapot error"
-        original_error = httpx.HTTPStatusError("Teapot", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Teapot", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioClientError)
         assert "Client error" in str(folio_error)
@@ -356,7 +356,7 @@ class TestCreateFolioException:
     def test_create_generic_5xx_error(self):
         self.response.status_code = 599  # Custom server error
         self.response.text = "Custom server error"
-        original_error = httpx.HTTPStatusError("Custom error", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Custom error", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioServerError)
         assert "Server error" in str(folio_error)
@@ -364,7 +364,7 @@ class TestCreateFolioException:
     def test_create_unknown_status_code(self):
         self.response.status_code = 123  # Invalid status code
         self.response.text = "Unknown error"
-        original_error = httpx.HTTPStatusError("Unknown", request=self.request, response=self.response)
+        original_error = httpx2.HTTPStatusError("Unknown", request=self.request, response=self.response)
         folio_error = _create_folio_exception(original_error)
         assert isinstance(folio_error, FolioHTTPError)
         assert "HTTP error" in str(folio_error)
@@ -382,33 +382,33 @@ class TestFolioErrorsDecorator:
         assert result == "success"
     
     def test_sync_function_http_error(self):
-        request = Mock(spec=httpx.Request)
-        response = Mock(spec=httpx.Response)
+        request = Mock(spec=httpx2.Request)
+        response = Mock(spec=httpx2.Response)
         response.status_code = 404
         response.text = "Not found"
         
         @folio_errors
         def test_function():
-            raise httpx.HTTPStatusError("Not found", request=request, response=response)
+            raise httpx2.HTTPStatusError("Not found", request=request, response=response)
         
         with pytest.raises(FolioResourceNotFoundError) as exc_info:
             test_function()
         
         assert exc_info.value.response == response
-        assert exc_info.value.__cause__.__class__ == httpx.HTTPStatusError
+        assert exc_info.value.__cause__.__class__ == httpx2.HTTPStatusError
     
     def test_sync_function_connection_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         
         @folio_errors
         def test_function():
-            raise httpx.ConnectError("Connection failed", request=request)
+            raise httpx2.ConnectError("Connection failed", request=request)
         
         with pytest.raises(FolioSystemUnavailableError) as exc_info:
             test_function()
         
         assert exc_info.value.request == request
-        assert exc_info.value.__cause__.__class__ == httpx.ConnectError
+        assert exc_info.value.__cause__.__class__ == httpx2.ConnectError
     
     def test_sync_function_preserves_other_exceptions(self):
         @folio_errors
@@ -429,62 +429,62 @@ class TestFolioErrorsDecorator:
     
     @pytest.mark.asyncio
     async def test_async_function_http_error(self):
-        request = Mock(spec=httpx.Request)
-        response = Mock(spec=httpx.Response)
+        request = Mock(spec=httpx2.Request)
+        response = Mock(spec=httpx2.Response)
         response.status_code = 401
         response.text = "Unauthorized"
         
         @folio_errors
         async def test_function():
-            raise httpx.HTTPStatusError("Unauthorized", request=request, response=response)
+            raise httpx2.HTTPStatusError("Unauthorized", request=request, response=response)
         
         with pytest.raises(FolioAuthenticationError) as exc_info:
             await test_function()
         
         assert exc_info.value.response == response
-        assert exc_info.value.__cause__.__class__ == httpx.HTTPStatusError
+        assert exc_info.value.__cause__.__class__ == httpx2.HTTPStatusError
     
     @pytest.mark.asyncio
     async def test_async_function_connection_error(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         
         @folio_errors
         async def test_function():
-            raise httpx.TimeoutException("Timeout", request=request)
+            raise httpx2.TimeoutException("Timeout", request=request)
         
         with pytest.raises(FolioTimeoutError) as exc_info:
             await test_function()
         
         assert exc_info.value.request == request
-        assert exc_info.value.__cause__.__class__ == httpx.TimeoutException
+        assert exc_info.value.__cause__.__class__ == httpx2.TimeoutException
 
     def test_sync_function_httpx_subclass_timeout(self):
-        """Decorator correctly maps httpx timeout subclasses through the decorator."""
-        request = Mock(spec=httpx.Request)
+        """Decorator correctly maps httpx2 timeout subclasses through the decorator."""
+        request = Mock(spec=httpx2.Request)
 
         @folio_errors
         def test_function():
-            raise httpx.ReadTimeout("Read timed out", request=request)
+            raise httpx2.ReadTimeout("Read timed out", request=request)
 
         with pytest.raises(FolioTimeoutError) as exc_info:
             test_function()
 
         assert exc_info.value.request == request
-        assert exc_info.value.__cause__.__class__ == httpx.ReadTimeout
+        assert exc_info.value.__cause__.__class__ == httpx2.ReadTimeout
 
     def test_sync_function_httpx_subclass_network(self):
-        """Decorator correctly maps httpx network subclasses through the decorator."""
-        request = Mock(spec=httpx.Request)
+        """Decorator correctly maps httpx2 network subclasses through the decorator."""
+        request = Mock(spec=httpx2.Request)
 
         @folio_errors
         def test_function():
-            raise httpx.ReadError("Connection reset", request=request)
+            raise httpx2.ReadError("Connection reset", request=request)
 
         with pytest.raises(FolioNetworkError) as exc_info:
             test_function()
 
         assert exc_info.value.request == request
-        assert exc_info.value.__cause__.__class__ == httpx.ReadError
+        assert exc_info.value.__cause__.__class__ == httpx2.ReadError
     
     @pytest.mark.asyncio
     async def test_async_function_preserves_other_exceptions(self):
@@ -517,28 +517,28 @@ class TestFolioErrorsDecorator:
 
 
 class TestInheritance:
-    """Test that exceptions inherit from the correct httpx exceptions."""
+    """Test that exceptions inherit from the correct httpx2 exceptions."""
     
     def test_connection_error_inheritance(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioSystemUnavailableError("Test", request=request)
-        assert isinstance(exc, httpx.RequestError)
+        assert isinstance(exc, httpx2.RequestError)
         assert isinstance(exc, FolioError)
     
     def test_http_error_inheritance(self):
-        request = Mock(spec=httpx.Request)
-        response = Mock(spec=httpx.Response)
+        request = Mock(spec=httpx2.Request)
+        response = Mock(spec=httpx2.Response)
         response.status_code = 404
         
         exc = FolioResourceNotFoundError("Test", request=request, response=response)
-        assert isinstance(exc, httpx.HTTPStatusError)
+        assert isinstance(exc, httpx2.HTTPStatusError)
         assert isinstance(exc, FolioError)
     
     def test_timeout_error_inheritance(self):
-        request = Mock(spec=httpx.Request)
+        request = Mock(spec=httpx2.Request)
         exc = FolioTimeoutError("Test", request=request)
-        assert isinstance(exc, httpx.TimeoutException)
-        assert isinstance(exc, httpx.RequestError)
+        assert isinstance(exc, httpx2.TimeoutException)
+        assert isinstance(exc, httpx2.RequestError)
         assert isinstance(exc, FolioError)
 
 
@@ -546,21 +546,21 @@ class TestExceptionChaining:
     """Test that original exceptions are properly chained."""
     
     def test_exception_chaining_with_decorator(self):
-        request = Mock(spec=httpx.Request)
-        response = Mock(spec=httpx.Response)
+        request = Mock(spec=httpx2.Request)
+        response = Mock(spec=httpx2.Response)
         response.status_code = 500
         response.text = "Server error"
         
         @folio_errors
         def failing_function():
-            raise httpx.HTTPStatusError("Server error", request=request, response=response)
+            raise httpx2.HTTPStatusError("Server error", request=request, response=response)
         
         with pytest.raises(FolioInternalServerError) as exc_info:
             failing_function()
         
         # Check that the original exception is chained
         assert exc_info.value.__cause__ is not None
-        assert isinstance(exc_info.value.__cause__, httpx.HTTPStatusError)
+        assert isinstance(exc_info.value.__cause__, httpx2.HTTPStatusError)
         assert str(exc_info.value.__cause__) == "Server error"
 
     def test_create_folio_exception_unexpected_folio_error(self):
@@ -570,8 +570,8 @@ class TestExceptionChaining:
                 self.request = request
                 self.response = response
 
-        request = Mock(spec=httpx.Request)
-        response = Mock(spec=httpx.Response)
+        request = Mock(spec=httpx2.Request)
+        response = Mock(spec=httpx2.Response)
         response.status_code = 999
         original = WeirdError(request=request, response=response)
 

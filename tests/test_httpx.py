@@ -1,6 +1,6 @@
 
 import pytest
-import httpx
+import httpx2
 from datetime import datetime, timedelta, timezone
 
 # Import shared test utilities
@@ -37,7 +37,7 @@ class DummyResponse:
 
     def raise_for_status(self):
         if not (200 <= self.status_code < 300):
-            raise httpx.HTTPStatusError("status", request=None, response=self)
+            raise httpx2.HTTPStatusError("status", request=None, response=self)
 
 
 class DummyClient:
@@ -79,7 +79,7 @@ def make_params():
         username="u",
         password="p",
         ssl_verify=False,
-        timeout=httpx.Timeout(5.0),
+        timeout=httpx2.Timeout(5.0),
     )
 
 
@@ -132,7 +132,7 @@ async def test_do_async_auth_and_cookie_header(monkeypatch):
 
     with httpx_client_patcher(dummy_client_factory, dummy_async_client_factory):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/test")
+        req = httpx2.Request("GET", "https//folio/test")
         req.headers["Cookie"] = "other=1; folioAccessToken=old"
         fa._set_auth_cookies_on_request(req)
         assert "async-token" in req.headers["Cookie"]
@@ -184,7 +184,7 @@ def test_sync_auth_flow_refresh_success(monkeypatch):
 
     with httpx_client_patcher(dummy_client_factory):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         yielded = next(gen)
         assert yielded is req
@@ -212,11 +212,11 @@ def test_sync_auth_flow_refresh_still_unauthorized(monkeypatch):
 
     with httpx_client_patcher(dummy_client_factory):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         gen.send(DummyResponse(status_code=401))
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             gen.send(DummyResponse(status_code=401))
 
 
@@ -247,7 +247,7 @@ async def test_async_auth_flow_refresh_success(monkeypatch):
 
     with httpx_client_patcher(dummy_client_factory, dummy_async_client_factory):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/async")
+        req = httpx2.Request("GET", "https//folio/async")
         agen = fa.async_auth_flow(req)
         first = await agen.__anext__()
         assert first is req
@@ -268,7 +268,7 @@ def test_set_auth_cookies_clears_only_folio_cookies(monkeypatch):
     with httpx_client_patcher(fake_client):
         fa = FolioAuth(params)
         fa._token = None
-        req = httpx.Request("GET", "https//folio/some")
+        req = httpx2.Request("GET", "https//folio/some")
         req.headers["Cookie"] = "folioAccessToken=old"
         fa._set_auth_cookies_on_request(req)
         assert "Cookie" not in req.headers
@@ -300,7 +300,7 @@ def test_tenant_header_preserved_and_refresh_token_expiry(monkeypatch):
 
     with httpx_client_patcher(fake_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/x")
+        req = httpx2.Request("GET", "https//folio/x")
         req.headers["x-okapi-tenant"] = "custom"
         gen = fa.sync_auth_flow(req)
         first = next(gen)
@@ -338,7 +338,7 @@ def test_sync_401_skips_reauth_when_token_replaced_concurrently(monkeypatch):
 
     with httpx_client_patcher(fake_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         # Simulate another thread refreshing while our request was in flight
@@ -373,7 +373,7 @@ def test_sync_401_reauths_even_when_token_looks_valid(monkeypatch):
             return make_token("refreshed")
 
         fa._do_sync_auth = refreshed
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         yielded = gen.send(DummyResponse(status_code=401))
@@ -399,7 +399,7 @@ def test_sync_401_retry_carries_the_new_token_cookies(monkeypatch):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
         fa = FolioAuth(params)
-        fresh = httpx.Cookies()
+        fresh = httpx2.Cookies()
         fresh.set("folioAccessToken", "fresh-token")
         fa._do_sync_auth = lambda: FolioAuth._Token(
             auth_token="fresh-token",
@@ -408,7 +408,7 @@ def test_sync_401_retry_carries_the_new_token_cookies(monkeypatch):
             refresh_token_expires_at=None,
             cookies=fresh,
         )
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         assert "stale" in req.headers["Cookie"]
@@ -431,7 +431,7 @@ async def test_async_401_skips_reauth_when_token_replaced_concurrently(monkeypat
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/asyncpass")
+        req = httpx2.Request("GET", "https//folio/asyncpass")
         agen = fa.async_auth_flow(req)
         first = await agen.__anext__()
         assert first is req
@@ -469,7 +469,7 @@ async def test_async_401_reauths_even_when_token_looks_valid(monkeypatch):
             return make_token("refreshed")
 
         fa._do_async_auth = refreshed
-        req = httpx.Request("GET", "https//folio/asyncpass")
+        req = httpx2.Request("GET", "https//folio/asyncpass")
         agen = fa.async_auth_flow(req)
         await agen.__anext__()
         second = await agen.asend(DummyResponse(status_code=401))
@@ -505,7 +505,7 @@ def test_concurrent_threads_401_trigger_one_reauth(monkeypatch):
         started = threading.Barrier(8)
 
         def one_request():
-            gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+            gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
             next(gen)
             started.wait()  # all threads hold the same token before any sees a 401
             fa._do_sync_auth = slow_login
@@ -560,11 +560,11 @@ async def test_async_auth_flow_refresh_still_unauthorized(monkeypatch):
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/asyncfail")
+        req = httpx2.Request("GET", "https//folio/asyncfail")
         agen = fa.async_auth_flow(req)
         await agen.__anext__()
         await agen.asend(DummyResponse(status_code=401))
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             await agen.asend(DummyResponse(status_code=401))
 
 
@@ -595,7 +595,7 @@ def test_sync_auth_flow_403_retry_success(monkeypatch):
 
     with httpx_client_patcher(fake_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         # First response is 403 — triggers retry
@@ -617,13 +617,13 @@ def test_sync_auth_flow_403_retry_still_forbidden(monkeypatch):
 
     with httpx_client_patcher(fake_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/resource")
+        req = httpx2.Request("GET", "https//folio/resource")
         gen = fa.sync_auth_flow(req)
         next(gen)
         # First response is 403 — triggers retry
         gen.send(DummyResponse(status_code=403))
         # Retry also returns 403 — should raise
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             gen.send(DummyResponse(status_code=403))
 
 
@@ -642,7 +642,7 @@ async def test_async_auth_flow_403_retry_success(monkeypatch):
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/async-resource")
+        req = httpx2.Request("GET", "https//folio/async-resource")
         agen = fa.async_auth_flow(req)
         first = await agen.__anext__()
         assert first is req
@@ -669,13 +669,13 @@ async def test_async_auth_flow_403_retry_still_forbidden(monkeypatch):
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        req = httpx.Request("GET", "https//folio/async-resource")
+        req = httpx2.Request("GET", "https//folio/async-resource")
         agen = fa.async_auth_flow(req)
         await agen.__anext__()
         # First response is 403 — triggers retry
         await agen.asend(DummyResponse(status_code=403))
         # Retry also returns 403 — should raise
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             await agen.asend(DummyResponse(status_code=403))
 
 
@@ -729,7 +729,7 @@ def test_expiring_check_tolerates_real_folio_timestamp(monkeypatch):
 class ReadTrackingResponse(DummyResponse):
     """DummyResponse that records whether the body was read before being raised.
 
-    httpx hands the auth flow an *unread* response and only calls response.read()
+    httpx2 hands the auth flow an *unread* response and only calls response.read()
     if the flow yields again; on an exception it calls response.close(). So the flow
     must read the body itself before raising, or callers inspecting
     exception.response.text get ResponseNotRead.
@@ -755,11 +755,11 @@ def test_401_retry_body_is_read_before_raising(monkeypatch):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(auth_resp)):
         fa = FolioAuth(params)
-        gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
         gen.send(DummyResponse(status_code=401))
         final = ReadTrackingResponse(status_code=401)
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             gen.send(final)
         assert final.read_called, "body must be read before raising, or .text is unavailable"
 
@@ -777,11 +777,11 @@ async def test_async_401_retry_body_is_read_before_raising(monkeypatch):
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        agen = fa.async_auth_flow(httpx.Request("GET", "https//folio/x"))
+        agen = fa.async_auth_flow(httpx2.Request("GET", "https//folio/x"))
         await agen.__anext__()
         await agen.asend(DummyResponse(status_code=401))
         final = ReadTrackingResponse(status_code=401)
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             await agen.asend(final)
         assert final.read_called
 
@@ -793,11 +793,11 @@ def test_403_retry_body_is_read_before_raising(monkeypatch):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(auth_resp)):
         fa = FolioAuth(params)
-        gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
         gen.send(DummyResponse(status_code=403))
         final = ReadTrackingResponse(status_code=403)
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(httpx2.HTTPStatusError):
             gen.send(final)
         assert final.read_called
 
@@ -844,7 +844,7 @@ async def test_concurrent_async_flows_authenticate_once(monkeypatch):
         fa._do_async_auth = slow_auth
 
         async def one_request():
-            agen = fa.async_auth_flow(httpx.Request("GET", "https//folio/x"))
+            agen = fa.async_auth_flow(httpx2.Request("GET", "https//folio/x"))
             await agen.__anext__()
             with pytest.raises(StopAsyncIteration):
                 await agen.asend(DummyResponse(status_code=200))
@@ -1044,7 +1044,7 @@ def test_403_retry_waits_before_replaying(monkeypatch):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
         fa = FolioAuth(params)
-        gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
         start = time.perf_counter()
         gen.send(DummyResponse(status_code=403))  # triggers the delayed retry
@@ -1068,7 +1068,7 @@ async def test_async_403_retry_waits_before_replaying(monkeypatch):
 
     with httpx_client_patcher(fake_client, fake_async_client):
         fa = FolioAuth(params)
-        agen = fa.async_auth_flow(httpx.Request("GET", "https//folio/x"))
+        agen = fa.async_auth_flow(httpx2.Request("GET", "https//folio/x"))
         await agen.__anext__()
         start = time.perf_counter()
         await agen.asend(DummyResponse(status_code=403))
@@ -1086,7 +1086,7 @@ def test_403_retry_delay_of_zero_does_not_sleep(monkeypatch):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
         fa = FolioAuth(params)
-        gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
         start = time.perf_counter()
         gen.send(DummyResponse(status_code=403))
@@ -1101,27 +1101,27 @@ def _generator_body():
 
 
 def test_in_memory_bodies_are_replayable():
-    assert FolioAuth._request_is_replayable(httpx.Request("GET", "https//folio/x"))
+    assert FolioAuth._request_is_replayable(httpx2.Request("GET", "https//folio/x"))
     assert FolioAuth._request_is_replayable(
-        httpx.Request("POST", "https//folio/x", json={"a": 1})
+        httpx2.Request("POST", "https//folio/x", json={"a": 1})
     )
     assert FolioAuth._request_is_replayable(
-        httpx.Request("POST", "https//folio/x", content=b"raw-bytes")
+        httpx2.Request("POST", "https//folio/x", content=b"raw-bytes")
     )
     assert FolioAuth._request_is_replayable(
-        httpx.Request("POST", "https//folio/x", data={"a": "1"})
+        httpx2.Request("POST", "https//folio/x", data={"a": "1"})
     )
 
 
 def test_multipart_is_replayable(tmp_path):
     """files= produces a MultipartStream with no _content, but it IS replayable.
 
-    httpx seeks each file field back to 0 on every render, so testing _content alone
+    httpx2 seeks each file field back to 0 on every render, so testing _content alone
     would wrongly drop the retry for every file upload.
     """
     f = tmp_path / "record.mrc"
     f.write_bytes(b"RECORD-DATA")
-    req = httpx.Request("POST", "https//folio/x", files={"file": f.open("rb")})
+    req = httpx2.Request("POST", "https//folio/x", files={"file": f.open("rb")})
     assert not hasattr(req, "_content"), "precondition: multipart is not materialized"
     assert FolioAuth._request_is_replayable(req)
 
@@ -1130,7 +1130,7 @@ def test_multipart_bodies_really_do_replay_identically(tmp_path):
     """Verify the assumption behind the multipart allowlist entry."""
     f = tmp_path / "record.mrc"
     f.write_bytes(b"RECORD-DATA")
-    req = httpx.Request("POST", "https//folio/x", files={"file": f.open("rb")})
+    req = httpx2.Request("POST", "https//folio/x", files={"file": f.open("rb")})
     first = b"".join(req.stream)
     second = b"".join(req.stream)
     assert first == second and b"RECORD-DATA" in first
@@ -1144,7 +1144,7 @@ def test_streaming_bodies_are_not_replayable(tmp_path, body_kind):
         f = tmp_path / "record.mrc"
         f.write_bytes(b"RECORD-DATA")
         body = f.open("rb")
-    req = httpx.Request("POST", "https//folio/x", content=body)
+    req = httpx2.Request("POST", "https//folio/x", content=body)
     assert not FolioAuth._request_is_replayable(req)
 
 
@@ -1157,7 +1157,7 @@ def test_multipart_403_is_retried(tmp_path):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
         fa = FolioAuth(params)
-        req = httpx.Request("POST", "https//folio/x", files={"file": f.open("rb")})
+        req = httpx2.Request("POST", "https//folio/x", files={"file": f.open("rb")})
         gen = fa.sync_auth_flow(req)
         next(gen)
         retried = gen.send(DummyResponse(status_code=403))
@@ -1171,7 +1171,7 @@ def test_streaming_403_is_not_retried(tmp_path):
 
     with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
         fa = FolioAuth(params)
-        req = httpx.Request("POST", "https//folio/x", content=_generator_body())
+        req = httpx2.Request("POST", "https//folio/x", content=_generator_body())
         gen = fa.sync_auth_flow(req)
         next(gen)
         with pytest.raises(StopIteration):
@@ -1198,7 +1198,7 @@ def test_streaming_401_still_refreshes_the_token(tmp_path):
         fa = FolioAuth(params)
         assert fa._token.auth_token == "stale"
         fa._do_sync_auth = lambda: make_token("refreshed")
-        req = httpx.Request("POST", "https//folio/x", content=_generator_body())
+        req = httpx2.Request("POST", "https//folio/x", content=_generator_body())
         gen = fa.sync_auth_flow(req)
         next(gen)
         with pytest.raises(StopIteration):
@@ -1231,7 +1231,7 @@ async def test_async_streaming_401_still_refreshes_the_token():
             return make_token("refreshed")
 
         fa._do_async_auth = refreshed
-        req = httpx.Request("POST", "https//folio/x", content=_generator_body())
+        req = httpx2.Request("POST", "https//folio/x", content=_generator_body())
         agen = fa.async_auth_flow(req)
         await agen.__anext__()
         with pytest.raises(StopAsyncIteration):
@@ -1302,14 +1302,14 @@ def test_sync_lock_is_never_acquired_reentrantly(monkeypatch):
 
         # Proactive refresh inside sync_auth_flow, then the 401 re-authentication.
         fa._token = make_token("current", expires_in=-timedelta(minutes=5))
-        gen = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
         gen.send(DummyResponse(status_code=401))
         with pytest.raises(StopIteration):
             gen.send(DummyResponse(status_code=200))
 
         # The 403 retry path (does not lock, but must not start doing so reentrantly).
-        gen2 = fa.sync_auth_flow(httpx.Request("GET", "https//folio/x"))
+        gen2 = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen2)
         gen2.send(DummyResponse(status_code=403))
         with pytest.raises(StopIteration):
