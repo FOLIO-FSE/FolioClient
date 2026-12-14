@@ -327,36 +327,29 @@ except FolioAuthenticationError:
 ```
 
 ## Built-in Retry Logic
-FolioClient includes automatic retry logic powered by the modern **tenacity** library for certain error conditions:
+Retries are handled in three separate places:
 
-- Authorization errors (403) - triggers automatic re-login and retry
-- Server errors (502, 503, 504) - retries with exponential backoff
-- Connection errors - retries with exponential backoff
-- Remote protocol errors - recreates HTTP client and retries
+- **Authentication** (`FolioAuth`): a 401 refreshes the token and replays the request once; a 403 (often a masked transient error from FOLIO's Keycloak integration) is replayed once after a short delay (`FOLIOCLIENT_FORBIDDEN_RETRY_DELAY`, default 1s).
+- **Stale connections**: a `RemoteProtocolError` recreates the HTTP client and retries once, immediately.
+- **Transient failures** (opt-in, powered by **tenacity**): connection errors, timeouts, and 429/502/503/504 responses are retried with exponential backoff. A `Retry-After` header on a 429/503 is honored (capped by the max wait). Applies to `login`/`async_login` and `folio_get`/`folio_get_async`.
 
-Note: Authentication errors (401) are handled automatically by FolioAuth
+Configure the backoff with a `RetryPolicy`, per client:
+
+```python
+from folioclient import FolioClient, RetryPolicy
+
+folio = FolioClient(
+    ..., retry_policy=RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=120)
+)
+```
+
+or with environment variables (read when the client is created):
 
 ```bash
-# Configure retry behavior via environment variables:
-
-# Server error retries:
-FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=3 # (default: 0 - no retries)
+FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=3   # (default: 0 - no retries)
 FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=10.0 # (default: 10 seconds initial delay)
 FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3.0 # (default: 3x exponential backoff)
-FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=unlimited # (default: no cap on wait time)
-#   - Set to a number (e.g., "60") for max wait time in seconds
-#   - Set to "unlimited", "inf", or "none" for no cap
-
-# Auth error retries:
-FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES=2 (default: 0 - no retries)
-FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY=10.0 (default: 10 seconds initial delay)
-FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR=3.0 (default: 3x exponential backoff)
-FOLIOCLIENT_AUTH_ERROR_MAX_WAIT=60.0 (default: 60 seconds max wait)
-#   - Auth errors typically resolve quickly, so lower default cap
-
-# Legacy environment variable support (for backward compatibility):
-# SERVER_ERROR_RETRIES_MAX, SERVER_ERROR_RETRY_DELAY, SERVER_ERROR_RETRY_FACTOR
-# AUTH_ERROR_RETRIES_MAX, AUTH_ERROR_RETRY_DELAY, AUTH_ERROR_RETRY_FACTOR
+FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=unlimited # (default: no cap; a number of seconds, or "unlimited"/"inf"/"none")
 ```
 
 ## Timeout Configuration

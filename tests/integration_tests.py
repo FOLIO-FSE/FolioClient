@@ -21,13 +21,14 @@ import httpx2
 import os
 from uuid import uuid4
 
-from folioclient import FolioClient
+from folioclient import FolioClient, RetryPolicy
 from folioclient.exceptions import (
     FolioAuthenticationError,
     FolioPermissionError,
     FolioResourceNotFoundError,
     FolioValidationError,
     FolioClientClosed,
+    FolioBadGatewayError,
 )
 
 
@@ -573,6 +574,198 @@ class TestECSFunctionality:
             # For now, just ensure the tenant_id property works
             assert isinstance(original_tenant, str)
             assert len(original_tenant) > 0
+
+
+class FaultInjector:
+    """Fail the first N matching requests, then let traffic through to the real server.
+
+    FOLIO can't be made to emit 502s on demand, so this wraps the real network transport
+    of every httpx2 client created while it is active (including the bare client FolioAuth
+    uses for login). Matching requests are answered with a synthetic failure *instead of*
+    being sent; everything else, and every request after the budget is spent, is real.
+    """
+
+    def __init__(self, fault, times, path_contains):
+        self.fault = fault  # callable(request) -> httpx2.Response, or an Exception
+        self.remaining = times
+        self.injected = 0
+        self.path_contains = path_contains
+
+    def _next(self, request):
+        if self.remaining > 0 and self.path_contains in request.url.path:
+            self.remaining -= 1
+            self.injected += 1
+            fault = self.fault
+            if isinstance(fault, Exception) or (isinstance(fault, type) and issubclass(fault, Exception)):
+                raise fault("injected fault", request=request) if isinstance(fault, type) else fault
+            return fault(request)
+        return None
+
+    def wrap(self, client):
+        injector = self
+
+        sync_inner = client._transport.handle_request
+
+        def handle_request(request):
+            return injector._next(request) or sync_inner(request)
+
+        client._transport.handle_request = handle_request
+        return client
+
+    def wrap_async(self, client):
+        injector = self
+
+        async_inner = client._transport.handle_async_request
+
+        async def handle_async_request(request):
+            return injector._next(request) or await async_inner(request)
+
+        client._transport.handle_async_request = handle_async_request
+        return client
+
+
+def _status(code, **headers):
+    return lambda request: httpx2.Response(code, request=request, headers=headers, json={})
+
+
+@pytest.fixture
+def inject(monkeypatch):
+    """Return a function that activates a FaultInjector for all httpx2 clients created after."""
+    real_client, real_async = httpx2.Client, httpx2.AsyncClient
+
+    def activate(fault, times=1, path_contains="/users"):
+        injector = FaultInjector(fault, times, path_contains)
+
+        class FaultyClient(real_client):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                injector.wrap(self)
+
+        class FaultyAsyncClient(real_async):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                injector.wrap_async(self)
+
+        monkeypatch.setattr(httpx2, "Client", FaultyClient)
+        monkeypatch.setattr(httpx2, "AsyncClient", FaultyAsyncClient)
+        return injector
+
+    return activate
+
+
+FAST_RETRY = RetryPolicy(max_retries=3, initial_delay=0.05, factor=2)
+USERS = {"query_params": {"limit": 1}}
+
+
+class TestRetryHandlers:
+    """Exercise retry/recovery against a live server by injecting transient faults.
+
+    The injected failures are synthetic, but login, token handling, request construction
+    and the eventual successful response are all real.
+    """
+
+    def _client(self, server_config, policy=FAST_RETRY):
+        return FolioClient(**server_config, retry_policy=policy)
+
+    @pytest.mark.parametrize("code", [502, 503, 504])
+    def test_get_retries_gateway_errors(self, server_config, inject, code):
+        client = self._client(server_config)
+        injector = inject(_status(code), times=2)
+        with client:
+            users = client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 2
+        assert len(users) == 1
+
+    def test_get_retries_connect_error(self, server_config, inject):
+        client = self._client(server_config)
+        injector = inject(httpx2.ConnectError, times=1)
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
+
+    def test_get_retries_timeout(self, server_config, inject):
+        client = self._client(server_config)
+        injector = inject(httpx2.ReadTimeout, times=1)
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
+
+    def test_get_honors_retry_after(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy(max_retries=1, initial_delay=0.01))
+        injector = inject(_status(429, **{"Retry-After": "1"}), times=1)
+        import time
+
+        start = time.monotonic()
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert time.monotonic() - start >= 1
+        assert injector.injected == 1
+
+    def test_get_gives_up_after_max_retries(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy(max_retries=2, initial_delay=0.01))
+        injector = inject(_status(502), times=10)
+        with client:
+            with pytest.raises(FolioBadGatewayError):
+                client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 3
+
+    def test_get_without_policy_does_not_retry(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy())
+        injector = inject(_status(502), times=1)
+        with client:
+            with pytest.raises(FolioBadGatewayError):
+                client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
+
+    @pytest.mark.asyncio
+    async def test_async_get_retries_gateway_errors(self, server_config, inject):
+        client = self._client(server_config)
+        injector = inject(_status(503), times=2)
+        async with client:
+            users = await client.folio_get_async("/users", "users", **USERS)
+        assert injector.injected == 2
+        assert len(users) == 1
+
+    def test_login_retries_gateway_errors(self, server_config, inject):
+        injector = inject(_status(503), times=1, path_contains="/authn/login")
+        client = self._client(server_config)  # constructor logs in
+        assert injector.injected == 1
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+
+    def test_remote_protocol_error_rebuilds_client(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy())  # works with no retry policy
+        injector = inject(httpx2.RemoteProtocolError, times=1)
+        with client:
+            first = client.httpx_client
+            assert client.folio_get("/users", "users", **USERS)
+            assert client.httpx_client is not first
+        assert injector.injected == 1
+
+    @pytest.mark.asyncio
+    async def test_async_remote_protocol_error_rebuilds_client(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy())
+        injector = inject(httpx2.RemoteProtocolError, times=1)
+        async with client:
+            first = client.async_httpx_client
+            assert await client.folio_get_async("/users", "users", **USERS)
+            assert client.async_httpx_client is not first
+        assert injector.injected == 1
+
+    def test_unexpected_403_is_replayed_once(self, server_config, inject, monkeypatch):
+        monkeypatch.setenv("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", "0")
+        client = self._client(server_config, RetryPolicy())
+        injector = inject(_status(403), times=1)
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
+
+    def test_unexpected_401_refreshes_token_and_replays(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy())
+        injector = inject(_status(401), times=1)
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
 
 
 class TestPerformanceAndLimits:

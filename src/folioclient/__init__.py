@@ -36,12 +36,14 @@ from folioclient.exceptions import (
     FolioGatewayTimeoutError,
 )
 from folioclient.FolioClient import FolioClient
+from folioclient.retry import RetryPolicy
 from folioclient._httpx import FolioAuth, FolioConnectionParameters
 
 __version__ = importlib.metadata.version("folioclient")
 __all__ = [
     # Core client
     "FolioClient",
+    "RetryPolicy",
     # FOLIO Auth Components
     "FolioAuth",
     "FolioConnectionParameters",

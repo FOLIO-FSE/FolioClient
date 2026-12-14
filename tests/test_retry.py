@@ -1,0 +1,192 @@
+"""Tests for the retry policy and retry_transient decorator."""
+
+from unittest.mock import patch
+
+import httpx2
+import pytest
+
+from folioclient.exceptions import (
+    FolioConnectionError,
+    FolioNetworkError,
+    FolioProtocolError,
+    FolioSystemUnavailableError,
+    FolioTimeoutError,
+)
+from folioclient.retry import RetryPolicy, is_transient, retry_transient
+
+
+def _status_error(code, headers=None):
+    request = httpx2.Request("GET", "https://a")
+    response = httpx2.Response(code, request=request, headers=headers)
+    return httpx2.HTTPStatusError(str(code), request=request, response=response)
+
+
+class Flaky:
+    """Fails with the given exceptions in order, then returns 'ok'."""
+
+    def __init__(self, *errors, policy=None):
+        self.errors = list(errors)
+        self.calls = 0
+        if policy is not None:
+            self._retry_policy = policy
+
+    @retry_transient
+    def get(self):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+    @retry_transient
+    async def aget(self):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    import os
+
+    for key in list(os.environ):
+        if key.startswith("FOLIOCLIENT_"):
+            monkeypatch.delenv(key)
+
+
+@pytest.mark.parametrize("code", [429, 502, 503, 504])
+def test_transient_status_codes(code):
+    assert is_transient(_status_error(code))
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 500])
+def test_non_transient_status_codes(code):
+    assert not is_transient(_status_error(code))
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [httpx2.ConnectError("x"), httpx2.ReadTimeout("x"), httpx2.RemoteProtocolError("x")],
+)
+def test_transient_transport_errors(exc):
+    assert is_transient(exc)
+
+
+@pytest.mark.parametrize(
+    "cls", [FolioSystemUnavailableError, FolioNetworkError, FolioProtocolError, FolioTimeoutError]
+)
+def test_translated_connection_errors_are_transient(cls):
+    """folio_errors converts httpx2 errors before the retry decorator sees them."""
+    assert is_transient(cls("x", request=httpx2.Request("GET", "https://a")))
+
+
+def test_generic_folio_connection_error_is_not_transient():
+    assert not is_transient(FolioConnectionError("x", request=httpx2.Request("GET", "https://a")))
+
+
+def test_non_transient_other_exceptions():
+    assert not is_transient(ValueError("x"))
+
+
+def test_default_policy_does_not_retry():
+    obj = Flaky(httpx2.ConnectError("x"))
+    with pytest.raises(httpx2.ConnectError):
+        obj.get()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_backoff_sequence(sleep):
+    policy = RetryPolicy(max_retries=3, initial_delay=10, factor=3)
+    obj = Flaky(_status_error(502), _status_error(503), _status_error(504), policy=policy)
+    assert obj.get() == "ok"
+    assert [c.args[0] for c in sleep.call_args_list] == [10, 30, 90]
+
+
+@patch("time.sleep")
+def test_max_wait_caps_delay(sleep):
+    policy = RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=40)
+    obj = Flaky(_status_error(502), _status_error(502), _status_error(502), policy=policy)
+    obj.get()
+    assert [c.args[0] for c in sleep.call_args_list] == [10, 30, 40]
+
+
+@patch("time.sleep")
+def test_gives_up_and_reraises_original(sleep):
+    policy = RetryPolicy(max_retries=1, initial_delay=1)
+    obj = Flaky(_status_error(502), _status_error(502), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 2
+
+
+@patch("time.sleep")
+def test_non_transient_not_retried(sleep):
+    obj = Flaky(_status_error(500), policy=RetryPolicy(max_retries=3))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
+def test_retry_after_header_is_honored(sleep):
+    policy = RetryPolicy(max_retries=1, initial_delay=1, factor=2)
+    obj = Flaky(_status_error(429, {"Retry-After": "7"}), policy=policy)
+    obj.get()
+    assert sleep.call_args[0][0] == 7
+
+
+@patch("time.sleep")
+def test_retry_after_is_capped_by_max_wait(sleep):
+    policy = RetryPolicy(max_retries=1, initial_delay=1, max_wait=5)
+    obj = Flaky(_status_error(429, {"Retry-After": "600"}), policy=policy)
+    obj.get()
+    assert sleep.call_args[0][0] == 5
+
+
+@patch("time.sleep")
+def test_policy_is_read_at_call_time_from_env(sleep, monkeypatch):
+    obj = Flaky(_status_error(502))  # no _retry_policy attribute -> from_env()
+    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "2")
+    assert obj.get() == "ok"
+    assert sleep.call_args[0][0] == 2
+
+
+@patch("time.sleep")
+def test_per_instance_policies_are_independent(sleep):
+    a = Flaky(_status_error(502), policy=RetryPolicy(max_retries=1, initial_delay=1))
+    b = Flaky(_status_error(502), policy=RetryPolicy(max_retries=0))
+    assert a.get() == "ok"
+    with pytest.raises(httpx2.HTTPStatusError):
+        b.get()
+
+
+@pytest.mark.asyncio
+async def test_async_retries_with_backoff():
+    policy = RetryPolicy(max_retries=2, initial_delay=0.001, factor=1)
+    obj = Flaky(httpx2.ConnectError("x"), _status_error(503), policy=policy)
+    assert await obj.aget() == "ok"
+    assert obj.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_async_default_does_not_retry():
+    obj = Flaky(httpx2.ConnectError("x"), policy=RetryPolicy())
+    with pytest.raises(httpx2.ConnectError):
+        await obj.aget()
+
+
+def test_from_env_parses_values(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "4")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "2")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR", "5")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", "60")
+    assert RetryPolicy.from_env() == RetryPolicy(4, 2.0, 5.0, 60.0)
+
+
+@pytest.mark.parametrize("value", ["unlimited", "inf", "NONE"])
+def test_from_env_unlimited_max_wait(monkeypatch, value):
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", value)
+    assert RetryPolicy.from_env().max_wait == float("inf")

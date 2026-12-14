@@ -19,13 +19,12 @@ from folioclient._httpx import FolioAuth, FolioConnectionParameters
 from folioclient._schema_refs import dereference
 from folioclient.cached_property import cached_property
 from folioclient.decorators import (
-    folio_retry_on_auth_error,
-    folio_retry_on_server_error,
     handle_remote_protocol_error,
     use_client_session,
     use_client_session_with_generator,
 )
 from folioclient.exceptions import FolioClientClosed, folio_errors
+from folioclient.retry import RetryPolicy, retry_transient
 
 if TYPE_CHECKING:  # pragma: no cover
     import ssl
@@ -232,6 +231,7 @@ class FolioClient:
         ssl_verify (bool | ssl.SSLContext), keyword-only: Whether to verify SSL certificates (True uses the operating system trust store, honoring SSL_CERT_FILE/SSL_CERT_DIR), or a custom SSL context. Default is True.
         okapi_url (keyword-only, str, optional), keyword-only: Deprecated. Use gateway_url instead.
         timeout (float | dict | httpx2.Timeout | None, optional), keyword-only: Timeout configuration for HTTP requests.
+        retry_policy (RetryPolicy, optional), keyword-only: Backoff settings for transient failures (connection errors, timeouts, 429/502/503/504). Defaults to RetryPolicy.from_env() (no retries unless FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES is set).
     """  # noqa: E501
 
     def __init__(
@@ -244,7 +244,9 @@ class FolioClient:
         ssl_verify: bool | ssl.SSLContext = True,
         okapi_url: str | None = None,
         timeout: float | dict | httpx2.Timeout | None | _TimeoutUnsetType = _TIMEOUT_UNSET,
+        retry_policy: RetryPolicy | None = None,
     ):
+        self._retry_policy: RetryPolicy = retry_policy or RetryPolicy.from_env()
         if okapi_url:
             warn(
                 "okapi_url argument is deprecated. Use gateway_url instead. Support for okapi_url will be removed in a future release.",  # noqa: E501
@@ -1298,7 +1300,7 @@ class FolioClient:
         )
         return self.access_token_expires
 
-    @folio_retry_on_server_error
+    @retry_transient
     def login(self) -> None:
         """Logs into FOLIO to get a new FOLIO access token (synchronous).
 
@@ -1318,7 +1320,7 @@ class FolioClient:
                     self.folio_auth._do_sync_auth()
                 )  # Force re-authentication if needed
 
-    @folio_retry_on_server_error
+    @retry_transient
     async def async_login(self) -> None:
         """Logs into FOLIO to get a new FOLIO access token (asynchronous).
 
@@ -1838,8 +1840,7 @@ class FolioClient:
         async for item in self.folio_get_all_async(path, key, query, **kwargs):
             yield item
 
-    @folio_retry_on_server_error
-    @folio_retry_on_auth_error
+    @retry_transient
     def folio_get(
         self, path, key=None, query="", query_params: Optional[Dict[str, Any]] = None, **kwargs
     ) -> Any:
@@ -1872,8 +1873,7 @@ class FolioClient:
         """
         return self._folio_get(path, key, query, query_params=query_params, **kwargs)
 
-    @folio_retry_on_server_error
-    @folio_retry_on_auth_error
+    @retry_transient
     async def folio_get_async(
         self,
         path,
@@ -1960,7 +1960,6 @@ class FolioClient:
         return self.extract_response_data(req, key)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     def folio_put(
@@ -2009,7 +2008,6 @@ class FolioClient:
         return self.handle_json_response(req)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     async def folio_put_async(
@@ -2046,7 +2044,6 @@ class FolioClient:
         return self.handle_json_response(req)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     def folio_post(
@@ -2095,7 +2092,6 @@ class FolioClient:
         return self.handle_json_response(req)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     async def folio_post_async(
@@ -2132,7 +2128,6 @@ class FolioClient:
         return self.handle_json_response(req)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     def folio_delete(
@@ -2174,7 +2169,6 @@ class FolioClient:
         return self.handle_delete_response(req, path)
 
     @folio_errors
-    @folio_retry_on_auth_error
     @handle_remote_protocol_error
     @use_client_session
     async def folio_delete_async(

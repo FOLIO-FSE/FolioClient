@@ -9,15 +9,7 @@ from unittest.mock import Mock, AsyncMock, patch
 import httpx2
 
 from folioclient.decorators import (
-    folio_retry_on_server_error,
-    folio_retry_on_auth_error,
     handle_remote_protocol_error,
-    folio_retry_all_errors,
-    should_retry_server_error,
-    should_retry_auth_error,
-    ServerErrorRetryCondition,
-    AuthErrorRetryCondition,
-    auth_refresh_callback,
     use_client_session,
     use_client_session_with_generator,
 )
@@ -49,274 +41,12 @@ acceptable_auth_errors_side_effect = [
 ]
 
 
-@patch("time.sleep", return_value=None)
-@patch.dict("os.environ", {})
-def test_function_pass(_):
-    internal_fn = Mock(return_value="test")
-
-    value = folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 1
-    assert time.sleep.call_count == 0
-    assert value == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict("os.environ", {})
-def test_function_pass_auth(_):
-    internal_fn = Mock(return_value="test")
-
-    value = folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 1
-    assert time.sleep.call_count == 0
-    assert value == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict("os.environ", {})
-def test_fails_default_auth(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=[
-            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(401)),
-            "test",
-        ],
-    )
-    internal_fn.__name__ = "test_fn"
-
-    with pytest.raises(httpx2.HTTPStatusError):
-        folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 1
-    assert time.sleep.call_count == 0
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict("os.environ", {})
-def test_fails_default(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=[
-            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
-            "test",
-        ],
-    )
-    internal_fn.__name__ = "test_fn"
-
-    with pytest.raises(httpx2.HTTPStatusError):
-        folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 1
-    assert time.sleep.call_count == 0
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {"FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES": "1"},
-)
-def test_handles_single_fail(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=[
-            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
-            "test",
-        ],
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 2
-    assert time.sleep.call_count == 1
-    assert time.sleep.call_args[0][0] == 10
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {"FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES": "1"},
-)
-def test_handles_single_fail_auth(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=[
-            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(403)),
-            "test",
-        ],
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 2
-    assert time.sleep.call_count == 1
-    assert time.sleep.call_args[0][0] == 10
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {"FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES": "5"},
-)
-def test_handles_multiple_failures(_):
-    internal_fn = Mock(return_value="test", side_effect=acceptable_errors_side_effect)
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 4
-    assert time.sleep.call_count == 3
-    assert time.sleep.call_args_list[0][0][0] == 10
-    assert time.sleep.call_args_list[1][0][0] == 30
-    assert time.sleep.call_args_list[2][0][0] == 90
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {"FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES": "5"},
-)
-def test_handles_multiple_failures_auth(_):
-    internal_fn = Mock(
-        return_value="test", side_effect=acceptable_auth_errors_side_effect
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 2
-    assert time.sleep.call_count == 1
-    assert time.sleep.call_args_list[0][0][0] == 10
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {
-        "FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES": "4",
-        "FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR": "5",
-        "FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY": "2",
-    },
-)
-def test_handles_environment_variables(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=acceptable_auth_errors_side_effect,
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 2
-    assert time.sleep.call_count == 1
-    assert time.sleep.call_args_list[0][0][0] == 2
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {
-        "FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES": "4",
-        "FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR": "5",
-        "FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY": "2",
-    },
-)
-def test_handles_environment_variables_auth(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=acceptable_errors_side_effect,
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 4
-    assert time.sleep.call_count == 3
-    assert time.sleep.call_args_list[0][0][0] == 2
-    assert time.sleep.call_args_list[1][0][0] == 10
-    assert time.sleep.call_args_list[2][0][0] == 50
-    assert result == internal_fn.return_value
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {
-        "FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES": "2",
-    },
-)
-def test_handles_failthrough_on_tries(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=all_errors_side_effect,
-    )
-    internal_fn.__name__ = "test_fn"
-
-    with pytest.raises(httpx2.HTTPStatusError) as e:
-        folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 3
-    assert time.sleep.call_count == 2
-    assert e.value.response.status_code == 504
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {
-        "FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES": "5",
-    },
-)
-def test_handles_failthrough_on_types(_):
-    internal_fn = Mock(return_value="test", side_effect=all_errors_side_effect)
-    internal_fn.__name__ = "test_fn"
-
-    with pytest.raises(httpx2.HTTPStatusError) as e:
-        folio_retry_on_server_error(internal_fn)()
-
-    assert internal_fn.call_count == 4
-    assert time.sleep.call_count == 3
-    assert e.value.response.status_code == 500
-
-
-@patch("time.sleep", return_value=None)
-@patch.dict(
-    "os.environ",
-    {
-        "FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES": "5",
-        "FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR": "5",
-        "FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY": "2",
-    },
-)
-def test_handles_auth_environment_variables(_):
-    internal_fn = Mock(
-        return_value="test",
-        side_effect=acceptable_auth_errors_side_effect,
-    )
-    internal_fn.__name__ = "test_fn"
-
-    result = folio_retry_on_auth_error(internal_fn)()
-
-    assert internal_fn.call_count == 2
-    assert time.sleep.call_count == 1
-    assert time.sleep.call_args_list[0][0][0] == 2
-    assert result == internal_fn.return_value
-
-
-
 class MockFolioClient:
     """Mock FolioClient for testing the decorator"""
     
     def __init__(self):
         self.httpx_client = Mock()
-        self.httpx_async_client = AsyncMock()
+        self.async_httpx_client = AsyncMock()
         self.http_timeout = 30
         self.ssl_verify = True
         self.gateway_url = "https://test.folio.org"
@@ -325,7 +55,7 @@ class MockFolioClient:
         
         # Mock client properties
         self.httpx_client.is_closed = False
-        self.httpx_async_client.is_closed = False
+        self.async_httpx_client.is_closed = False
     
     def get_folio_http_client(self):
         """Mock implementation of get_folio_http_client"""
@@ -461,7 +191,7 @@ class TestHandleRemoteProtocolErrorDecorator:
         # Set up existing async client
         mock_existing_async_client = AsyncMock()
         mock_existing_async_client.is_closed = False
-        client.httpx_async_client = mock_existing_async_client
+        client.async_httpx_client = mock_existing_async_client
 
         result = await test_method(client)
         
@@ -475,9 +205,9 @@ class TestHandleRemoteProtocolErrorDecorator:
     
     @pytest.mark.asyncio
     async def test_async_method_no_async_client_attribute(self):
-        """Test async method when httpx_async_client attribute doesn't exist"""
+        """Test async method when async_httpx_client attribute doesn't exist"""
         client = MockFolioClient()
-        delattr(client, 'httpx_async_client')
+        delattr(client, 'async_httpx_client')
         
         # Mock the get_folio_http_client_async method
         mock_new_async_client = AsyncMock()
@@ -498,7 +228,7 @@ class TestHandleRemoteProtocolErrorDecorator:
     async def test_async_method_client_already_closed(self):
         """Test async method when client is already closed"""
         client = MockFolioClient()
-        client.httpx_async_client.is_closed = True
+        client.async_httpx_client.is_closed = True
         
         # Mock the get_folio_http_client_async method
         mock_new_async_client = AsyncMock()
@@ -513,7 +243,7 @@ class TestHandleRemoteProtocolErrorDecorator:
             await test_method(client)
         
         # Should not try to close already closed client, but should create new one
-        client.httpx_async_client.aclose.assert_not_called()
+        client.async_httpx_client.aclose.assert_not_called()
         client.get_folio_http_client_async.assert_called_once()
 
     def test_other_exceptions_not_caught_sync(self):
@@ -612,7 +342,7 @@ class TestHandleRemoteProtocolErrorDecorator:
         def test_method(self):
             raise httpx2.RemoteProtocolError("Test error")
         
-        with patch('folioclient.decorators.logging.warning') as mock_log:
+        with patch('folioclient.decorators.logger.warning') as mock_log:
             with pytest.raises(httpx2.RemoteProtocolError):
                 test_method(client)
             
@@ -634,117 +364,13 @@ class TestHandleRemoteProtocolErrorDecorator:
         async def test_method(self):
             raise httpx2.RemoteProtocolError("Test error")
         
-        with patch('folioclient.decorators.logging.warning') as mock_log:
+        with patch('folioclient.decorators.logger.warning') as mock_log:
             with pytest.raises(httpx2.RemoteProtocolError):
                 await test_method(client)
             
             mock_log.assert_called_once_with(
                 "Caught httpx2.RemoteProtocolError. Recreate httpx2.AsyncClient and retry."
             )
-
-
-def test_should_retry_server_error_and_auth():
-    mock_request = Mock(spec=httpx2.Request)
-    
-    # ConnectError should retry
-    assert should_retry_server_error(httpx2.ConnectError("c", request=mock_request)) is True
-
-    # HTTP status 502/503/504 should retry
-    assert should_retry_server_error(
-        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(502))
-    ) is True
-    assert should_retry_server_error(
-        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(503))
-    ) is True
-    assert should_retry_server_error(
-        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(504))
-    ) is True
-
-    # Other HTTP statuses should not retry
-    assert should_retry_server_error(
-        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(500))
-    ) is False
-    assert should_retry_server_error(ValueError("boom")) is False
-
-    # Auth retry helper - test with actual httpx2.HTTPStatusError
-    auth_error_403 = httpx2.HTTPStatusError(
-        "forbidden", request=mock_request, response=_create_mock_response(403)
-    )
-    assert should_retry_auth_error(auth_error_403) is True
-    
-    auth_error_401 = httpx2.HTTPStatusError(
-        "unauthorized", request=mock_request, response=_create_mock_response(401)
-    )
-    assert should_retry_auth_error(auth_error_401) is False
-
-
-def test_retry_condition_classes():
-    # Create fake retry_state objects
-    class FakeOutcome:
-        def __init__(self, failed, exc=None):
-            self.failed = failed
-            self._exc = exc
-
-        def exception(self):
-            return self._exc
-
-    class FakeState:
-        def __init__(self, outcome, args=()):
-            self.outcome = outcome
-            self.args = args
-
-    # ServerErrorRetryCondition: when not failed -> False
-    cond = ServerErrorRetryCondition()
-    assert cond(FakeState(FakeOutcome(False))) is False
-
-    # When failed with ConnectError -> True
-    mock_request = Mock(spec=httpx2.Request)
-    assert cond(FakeState(FakeOutcome(True, httpx2.ConnectError("x", request=mock_request)))) is True
-
-    # AuthErrorRetryCondition
-    auth_cond = AuthErrorRetryCondition()
-    assert auth_cond(FakeState(FakeOutcome(False))) is False
-    
-    auth_error = httpx2.HTTPStatusError(
-        "forbidden", request=mock_request, response=_create_mock_response(403)
-    )
-    assert auth_cond(FakeState(FakeOutcome(True, auth_error))) is True
-
-
-def test_should_retry_auth_error_with_folio_connection_error():
-    """Test that should_retry_auth_error handles FolioConnectionError without AttributeError.
-    
-    FolioConnectionError has a 'request' attribute but no 'response' attribute.
-    This test ensures the hasattr check prevents AttributeError when checking
-    for response.status_code.
-    """
-    # Create a mock request
-    mock_request = Mock(spec=httpx2.Request)
-    
-    # Create a FolioConnectionError (has request but no response)
-    folio_error = FolioConnectionError("Connection failed", request=mock_request)
-    
-    # This should return False without raising AttributeError
-    assert should_retry_auth_error(folio_error) is False
-    
-    # Verify the exception doesn't have a response attribute
-    assert not hasattr(folio_error, 'response')
-    assert hasattr(folio_error, 'request')
-
-
-def test_auth_refresh_callback_invokes_login(monkeypatch):
-    # Create fake retry_state with attempt_number > 1 and args with a client that has login()
-    class FakeState:
-        def __init__(self, attempt_number, args):
-            self.attempt_number = attempt_number
-            self.args = args
-
-    client = Mock()
-    client.login = Mock()
-
-    state = FakeState(2, (client,))
-    auth_refresh_callback(state)
-    client.login.assert_called_once()
 
 
 def test_use_client_session_sync_and_async():
@@ -895,120 +521,6 @@ async def test_use_client_session_with_generator_async_creates_temp_client():
     assert items == [10, 20]
 
 
-def test_server_retry_retries_on_connect_error(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.001")
-
-    calls = {"n": 0}
-
-    @folio_retry_on_server_error
-    def flaky():
-        if calls["n"] == 0:
-            calls["n"] += 1
-            raise httpx2.ConnectError("boom")
-        return "ok"
-
-    assert flaky() == "ok"
-
-
-def test_server_retry_retries_on_502(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.001")
-
-    calls = {"n": 0}
-
-    @folio_retry_on_server_error
-    def flaky():
-        if calls["n"] < 2:
-            calls["n"] += 1
-            resp = httpx2.Response(502, request=httpx2.Request("GET", "https://a"))
-            raise httpx2.HTTPStatusError("bad", request=resp.request, response=resp)
-        return "ok"
-
-    assert flaky() == "ok"
-
-
-def test_server_retry_no_retries_propagates(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "0")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.001")
-
-    @folio_retry_on_server_error
-    def always_fail():
-        raise httpx2.ConnectError("boom")
-
-    with pytest.raises(httpx2.ConnectError):
-        always_fail()
-
-
-def test_auth_refresh_callback_no_login_on_first_attempt(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "0")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0")
-
-    class C:
-        def __init__(self):
-            self.login_called = 0
-
-        def login(self):
-            self.login_called += 1
-
-        @folio_retry_on_auth_error
-        def call(self):
-            resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
-            raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
-
-    c = C()
-    with pytest.raises(httpx2.HTTPStatusError):
-        c.call()
-    assert c.login_called == 0
-
-
-def test_auth_refresh_callback_calls_login_on_retry(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0.001")
-
-    class C:
-        def __init__(self):
-            self.login_called = 0
-            self._attempts = 0
-
-        def login(self):
-            self.login_called += 1
-
-        @folio_retry_on_auth_error
-        def call(self):
-            if self._attempts < 2:
-                self._attempts += 1
-                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
-                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
-            return "ok"
-
-    c = C()
-    res = c.call()
-    assert res == "ok"
-    assert c.login_called >= 1
-
-
-def test_auth_refresh_callback_missing_login_is_safe(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0.001")
-
-    class C:
-        def __init__(self):
-            self._attempts = 0
-
-        @folio_retry_on_auth_error
-        def call(self):
-            if self._attempts < 2:
-                self._attempts += 1
-                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
-                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
-            return "ok"
-
-    c = C()
-    res = c.call()
-    assert res == "ok"
-
-
 def test_handle_remote_protocol_error_missing_client_attr_sync():
     class FakeClient:
         def __init__(self, name):
@@ -1066,24 +578,6 @@ def test_handle_remote_protocol_error_closed_client_sync():
     assert res == "ok"
     assert isinstance(c.httpx_client, FakeClient)
     assert c.httpx_client.name == "new"
-
-
-def test_get_server_retry_config_numeric_max_wait(monkeypatch):
-    from folioclient.decorators import get_server_retry_config
-
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", "2.5")
-    cfg = get_server_retry_config()
-    assert "wait" in cfg and "stop" in cfg
-
-
-def test_get_auth_retry_config_numeric_max_wait(monkeypatch):
-    from folioclient.decorators import get_auth_retry_config
-
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_MAX_WAIT", "30")
-    cfg = get_auth_retry_config()
-    assert "wait" in cfg and "stop" in cfg
 
 
 def test_use_client_session_with_generator_reuse_client_sync():
@@ -1204,7 +698,7 @@ async def test_handle_remote_protocol_error_missing_client_attr_async():
     c = C()
     res = await c.call()
     assert res == "ok"
-    assert isinstance(c.httpx_async_client, FakeAsyncClient)
+    assert isinstance(c.async_httpx_client, FakeAsyncClient)
 
 
 @pytest.mark.asyncio
@@ -1219,7 +713,7 @@ async def test_handle_remote_protocol_error_closed_client_async():
 
     class C:
         def __init__(self):
-            self.httpx_async_client = FakeAsyncClient("old", closed=True)
+            self.async_httpx_client = FakeAsyncClient("old", closed=True)
 
         def get_folio_http_client_async(self):
             return FakeAsyncClient("new")
@@ -1234,70 +728,8 @@ async def test_handle_remote_protocol_error_closed_client_async():
     c = C()
     res = await c.call()
     assert res == "ok"
-    assert isinstance(c.httpx_async_client, FakeAsyncClient)
-    assert c.httpx_async_client.name == "new"
-
-
-def test_server_retry_decorator_retries_on_connect_error(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.001")
-
-    calls = {"n": 0}
-
-    @folio_retry_on_server_error
-    def flaky():
-        if calls["n"] == 0:
-            calls["n"] += 1
-            raise httpx2.ConnectError("boom")
-        return "ok"
-
-    assert flaky() == "ok"
-
-
-def test_auth_retry_decorator_refreshes_login(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0.001")
-
-    class Dummy:
-        def __init__(self):
-            self.login_called = 0
-
-        def login(self):
-            self.login_called += 1
-
-        @folio_retry_on_auth_error
-        def call(self):
-            if not hasattr(self, "_attempts"):
-                self._attempts = 0
-            if self._attempts < 2:
-                self._attempts += 1
-                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
-                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
-            return "ok"
-
-    d = Dummy()
-    result = d.call()
-    assert result == "ok"
-    assert d.login_called >= 1
-
-
-def test_folio_retry_all_errors_combined(monkeypatch):
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.001")
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0.001")
-
-    state = {"calls": 0}
-
-    @folio_retry_all_errors
-    def combo():
-        if state["calls"] < 2:
-            state["calls"] += 1
-            resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
-            raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
-        return "ok"
-
-    assert combo() == "ok"
+    assert isinstance(c.async_httpx_client, FakeAsyncClient)
+    assert c.async_httpx_client.name == "new"
 
 
 def test_handle_remote_protocol_error_recreates_client_sync():
@@ -1358,26 +790,6 @@ def test_use_client_session_raises_when_closed():
     c = C()
     with pytest.raises(Exception):
         c.call()
-
-
-def test_get_server_retry_config_numeric_max_wait_top(monkeypatch):
-    # Explicit numeric max wait should be parsed into a float without errors
-    from folioclient.decorators import get_server_retry_config
-
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", "2.5")
-    cfg = get_server_retry_config()
-    assert "wait" in cfg and "stop" in cfg
-
-
-def test_get_auth_retry_config_numeric_max_wait_top(monkeypatch):
-    # Explicit numeric auth max wait should be parsed into a float without errors
-    from folioclient.decorators import get_auth_retry_config
-
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "1")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_MAX_WAIT", "30")
-    cfg = get_auth_retry_config()
-    assert "wait" in cfg and "stop" in cfg
 
 
 @pytest.mark.asyncio
@@ -1503,48 +915,3 @@ async def test_use_client_session_with_generator_reuse_client_async_advance():
         await agen.asend(None)
 
 
-def test_get_server_retry_config_defaults(monkeypatch):
-    # Ensure environment is clean
-    monkeypatch.delenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", raising=False)
-    monkeypatch.delenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", raising=False)
-    # Import inside test to avoid circular import in module-level import ordering
-    from folioclient.decorators import get_server_retry_config
-
-    cfg = get_server_retry_config()
-    # Should return tenacity kwargs: stop, wait, retry, before_sleep, after, reraise
-    assert "stop" in cfg and "wait" in cfg and "retry" in cfg
-    assert callable(cfg["retry"])
-    assert isinstance(cfg.get("before_sleep"), object)
-
-
-def test_get_server_retry_config_unlimited_and_legacy(monkeypatch):
-    from folioclient.decorators import get_server_retry_config
-
-    # Test unlimited semantics for max wait via the MAX_WAIT env var
-    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", "unlimited")
-    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "0.01")
-    cfg = get_server_retry_config()
-    assert "stop" in cfg and "wait" in cfg
-
-    # Test legacy fallback variable names for retries (older env names)
-    monkeypatch.delenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", raising=False)
-    monkeypatch.setenv("SERVER_ERROR_RETRIES_MAX", "3")
-    monkeypatch.setenv("SERVER_ERROR_RETRY_DELAY", "0.02")
-    cfg2 = get_server_retry_config()
-    assert "stop" in cfg2 and "wait" in cfg2
-
-
-def test_get_auth_retry_config_numeric_and_none(monkeypatch):
-    from folioclient.decorators import get_auth_retry_config
-
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "0")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY", "0")
-    cfg = get_auth_retry_config()
-    assert "stop" in cfg and "wait" in cfg and "retry" in cfg
-
-    # now test 'inf' mapping for the max wait env var
-    monkeypatch.setenv("FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES", "2")
-    monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_MAX_WAIT", "inf")
-    cfg2 = get_auth_retry_config()
-    assert "stop" in cfg2 and "wait" in cfg2
