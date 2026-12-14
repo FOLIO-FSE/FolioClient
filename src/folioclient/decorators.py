@@ -306,13 +306,13 @@ def handle_remote_protocol_error(func):
             )
             # Close the existing async client if it exists
             if (
-                hasattr(self, "httpx_async_client")
-                and self.httpx_async_client
-                and not self.httpx_async_client.is_closed
+                hasattr(self, "async_httpx_client")
+                and self.async_httpx_client
+                and not self.async_httpx_client.is_closed
             ):
-                await self.httpx_async_client.aclose()
+                await self.async_httpx_client.aclose()
             # Recreate the httpx.AsyncClient
-            self.httpx_async_client = self.get_folio_http_client_async()
+            self.async_httpx_client = self.get_folio_http_client_async()
             # Retry the request
             return await func(self, *args, **kwargs)
 

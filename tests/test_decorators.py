@@ -316,7 +316,7 @@ class MockFolioClient:
     
     def __init__(self):
         self.httpx_client = Mock()
-        self.httpx_async_client = AsyncMock()
+        self.async_httpx_client = AsyncMock()
         self.http_timeout = 30
         self.ssl_verify = True
         self.gateway_url = "https://test.folio.org"
@@ -325,7 +325,7 @@ class MockFolioClient:
         
         # Mock client properties
         self.httpx_client.is_closed = False
-        self.httpx_async_client.is_closed = False
+        self.async_httpx_client.is_closed = False
     
     def get_folio_http_client(self):
         """Mock implementation of get_folio_http_client"""
@@ -461,7 +461,7 @@ class TestHandleRemoteProtocolErrorDecorator:
         # Set up existing async client
         mock_existing_async_client = AsyncMock()
         mock_existing_async_client.is_closed = False
-        client.httpx_async_client = mock_existing_async_client
+        client.async_httpx_client = mock_existing_async_client
 
         result = await test_method(client)
         
@@ -475,9 +475,9 @@ class TestHandleRemoteProtocolErrorDecorator:
     
     @pytest.mark.asyncio
     async def test_async_method_no_async_client_attribute(self):
-        """Test async method when httpx_async_client attribute doesn't exist"""
+        """Test async method when async_httpx_client attribute doesn't exist"""
         client = MockFolioClient()
-        delattr(client, 'httpx_async_client')
+        delattr(client, 'async_httpx_client')
         
         # Mock the get_folio_http_client_async method
         mock_new_async_client = AsyncMock()
@@ -498,7 +498,7 @@ class TestHandleRemoteProtocolErrorDecorator:
     async def test_async_method_client_already_closed(self):
         """Test async method when client is already closed"""
         client = MockFolioClient()
-        client.httpx_async_client.is_closed = True
+        client.async_httpx_client.is_closed = True
         
         # Mock the get_folio_http_client_async method
         mock_new_async_client = AsyncMock()
@@ -513,7 +513,7 @@ class TestHandleRemoteProtocolErrorDecorator:
             await test_method(client)
         
         # Should not try to close already closed client, but should create new one
-        client.httpx_async_client.aclose.assert_not_called()
+        client.async_httpx_client.aclose.assert_not_called()
         client.get_folio_http_client_async.assert_called_once()
 
     def test_other_exceptions_not_caught_sync(self):
@@ -1204,7 +1204,7 @@ async def test_handle_remote_protocol_error_missing_client_attr_async():
     c = C()
     res = await c.call()
     assert res == "ok"
-    assert isinstance(c.httpx_async_client, FakeAsyncClient)
+    assert isinstance(c.async_httpx_client, FakeAsyncClient)
 
 
 @pytest.mark.asyncio
@@ -1219,7 +1219,7 @@ async def test_handle_remote_protocol_error_closed_client_async():
 
     class C:
         def __init__(self):
-            self.httpx_async_client = FakeAsyncClient("old", closed=True)
+            self.async_httpx_client = FakeAsyncClient("old", closed=True)
 
         def get_folio_http_client_async(self):
             return FakeAsyncClient("new")
@@ -1234,8 +1234,8 @@ async def test_handle_remote_protocol_error_closed_client_async():
     c = C()
     res = await c.call()
     assert res == "ok"
-    assert isinstance(c.httpx_async_client, FakeAsyncClient)
-    assert c.httpx_async_client.name == "new"
+    assert isinstance(c.async_httpx_client, FakeAsyncClient)
+    assert c.async_httpx_client.name == "new"
 
 
 def test_server_retry_decorator_retries_on_connect_error(monkeypatch):
