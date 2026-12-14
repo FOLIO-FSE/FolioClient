@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v1.1.2
 
 ### Fixed
 - `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls.
