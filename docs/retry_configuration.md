@@ -301,8 +301,8 @@ When using retry decorators with multi-step operations, be aware that server err
 - `@folio_retry_on_server_error`: Retries on 502, 503, 504 errors and connection issues
 - `@folio_retry_on_auth_error`: Retries on 403 errors with automatic re-authentication  
 - `@handle_remote_protocol_error`: Handles connection protocol errors
-- `@use_client_session`: Required for HTTP operations that want to use the instance-level `httpx.Client` or `AsyncClient` objects, if available (the decorator will create a temporary client if one does not exist or is closed)
-- `@folio_errors`: Translates httpx exceptions into FOLIO-specific exceptions
+- `@use_client_session`: Required for HTTP operations that want to use the instance-level `httpx2.Client` or `AsyncClient` objects, if available (the decorator will create a temporary client if one does not exist or is closed)
+- `@folio_errors`: Translates httpx2 exceptions into FOLIO-specific exceptions
 
 :::{attention}
 The `handle_remote_protocol_error`, `use_client_session`, and `use_client_session_with_generator` decorators can only be applied to methods of FolioClient or a subclass, as they assume that `self` is a FolioClient instance. 

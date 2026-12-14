@@ -153,12 +153,12 @@ custom_fields = client.folio_get(
 FolioClient includes automatic retry logic for common error conditions. Always handle potential errors:
 
 ```python
-import httpx
+import httpx2
 from folioclient.exceptions import FolioClientClosed
 
 try:
     users = client.folio_get("/users", "users")
-except httpx.HTTPStatusError as e:
+except httpx2.HTTPStatusError as e:
     if e.response.status_code == 404:
         print("Endpoint not found")
     elif e.response.status_code == 401:
@@ -192,7 +192,7 @@ The retry system handles:
 - **Authorization (permission) errors** (403) with automatic re-authentication
 
 :::{note}
-401 errors (authentication) are handled by the `httpx` auth flow process that manages your FOLIO access token. If a 401 error is returned by FOLIO after your have previously authenticated, FolioClient will attempt to re-authenticate you and re-submit the original request. For more information, see the [authentication](./authentication) docs.
+401 errors (authentication) are handled by the `httpx2` auth flow process that manages your FOLIO access token. If a 401 error is returned by FOLIO after your have previously authenticated, FolioClient will attempt to re-authenticate you and re-submit the original request. For more information, see the [authentication](./authentication) docs.
 :::
 
 For detailed retry configuration, see the [Retry Configuration Guide](retry_configuration.md).

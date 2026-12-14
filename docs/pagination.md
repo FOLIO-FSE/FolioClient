@@ -206,7 +206,7 @@ def process_with_progress():
 Handle errors gracefully during pagination:
 
 ```python
-import httpx
+import httpx2
 from folioclient.exceptions import FolioClientException
 
 def robust_pagination():
@@ -224,7 +224,7 @@ def robust_pagination():
                 print(f"Error processing user {user.get('id', 'unknown')}: {e}")
                 errors += 1
                 
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         print(f"HTTP error during pagination: {e.response.status_code}")
     except FolioClientException as e:
         print(f"FolioClient error: {e}")

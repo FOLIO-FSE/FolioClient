@@ -134,7 +134,7 @@ FolioClient's automatic retry logic works seamlessly with async operations:
 ```python
 import asyncio
 import os
-import httpx
+import httpx2
 from folioclient import FolioClient
 from folioclient.exceptions import FolioClientClosed
 
@@ -168,7 +168,7 @@ async def safe_fetch(client, endpoint):
         # - Connection errors  
         # - Auth errors (403) with re-authentication
         return await client.folio_get_async(endpoint, endpoint.split('/')[-1])
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         print(f"HTTP error on {endpoint}: {e.response.status_code}")
         raise
     except FolioClientClosed:
@@ -232,7 +232,7 @@ async def using_async_context_manager():
 ```python
 from fastapi import FastAPI, HTTPException
 from folioclient import FolioClient
-import httpx
+import httpx2
 
 app = FastAPI()
 
@@ -246,7 +246,7 @@ async def get_users(limit: int = 100):
             "/users", "users", limit=limit
         )
         return {"users": users, "count": len(users)}
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         raise HTTPException(
             status_code=e.response.status_code, 
             detail=f"FOLIO API error: {e}"
@@ -304,7 +304,7 @@ if __name__ == '__main__':
 3. **Handle exceptions** at appropriate levels
 4. **Always close clients** when done
 5. **Use connection pooling** for multiple clients
-6. **Use a context manager** to ensure a persistent httpx.AsyncClient session and proper resource clean-up
+6. **Use a context manager** to ensure a persistent httpx2.AsyncClient session and proper resource clean-up
 
 ```python
 # Good async pattern

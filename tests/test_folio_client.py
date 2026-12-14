@@ -1,10 +1,10 @@
 import json
 import pytest
 from contextlib import contextmanager
-from httpx import HTTPError, UnsupportedProtocol
+from httpx2 import HTTPError, UnsupportedProtocol
 from unittest.mock import Mock, patch, MagicMock, AsyncMock
 from urllib.parse import urljoin
-import httpx
+import httpx2
 
 # Import shared test utilities
 from .test_utils import folio_auth_patcher
@@ -214,7 +214,7 @@ def test_close_sets_is_closed_true(mock_ecs_check):
         
         fc = FolioClient("https://example.com", "tenant", "user", "pass")
         
-        # Mock the httpx client to avoid network calls
+        # Mock the httpx2 client to avoid network calls
         mock_httpx_client = Mock()
         mock_response = Mock()
         mock_response.raise_for_status.return_value = None
@@ -236,7 +236,7 @@ def test_logout_is_alias_for_close(mock_ecs_check):
         # Initialize without context manager to avoid automatic closure
         fc.is_closed = False
         
-        # Mock httpx client and its post method to avoid network calls
+        # Mock httpx2 client and its post method to avoid network calls
         mock_httpx_client = Mock()
         mock_response = Mock()
         mock_response.raise_for_status.return_value = None
@@ -272,7 +272,7 @@ def test_context_manager_closes_client():
         
         with patch.object(FolioClient, '_initial_ecs_check'):
             with FolioClient("https://example.com", "tenant", "user", "pass") as fc:
-                # Mock the httpx client to avoid network calls
+                # Mock the httpx2 client to avoid network calls
                 mock_httpx_client = Mock()
                 mock_httpx_client.is_closed = False
                 fc.httpx_client = mock_httpx_client
@@ -357,7 +357,7 @@ async def test_async_context_manager_closes_client():
         mock_folio_auth.return_value = mock_auth_instance
         
         with patch.object(FolioClient, '_initial_ecs_check'):
-            # Create an AsyncMock for the async httpx client
+            # Create an AsyncMock for the async httpx2 client
             async_mock_client = AsyncMock()
             async_mock_client.is_closed = False
             # Make post() return a plain mock response with a synchronous raise_for_status()
@@ -367,7 +367,7 @@ async def test_async_context_manager_closes_client():
             
             with patch.object(FolioClient, 'get_folio_http_client_async', return_value=async_mock_client):
                 async with FolioClient("https://example.com", "tenant", "user", "pass") as fc:
-                    # Mock the httpx clients to avoid network calls
+                    # Mock the httpx2 clients to avoid network calls
                     mock_httpx_client = Mock()
                     mock_httpx_client.is_closed = False
                     fc.httpx_client = mock_httpx_client
@@ -513,7 +513,7 @@ def test_logout_response_handler_branches(mock_ecs_check):
         # 404 HTTPStatusError path
         mock_resp_404 = Mock()
         mock_resp_404.status_code = 404
-        err_404 = httpx.HTTPStatusError("404", request=Mock(), response=mock_resp_404)
+        err_404 = httpx2.HTTPStatusError("404", request=Mock(), response=mock_resp_404)
         mock_resp_404.raise_for_status.side_effect = err_404
         # Should not raise
         fc._logout_response_handler(mock_resp_404)
@@ -522,13 +522,13 @@ def test_logout_response_handler_branches(mock_ecs_check):
         mock_resp_500 = Mock()
         mock_resp_500.status_code = 500
         mock_resp_500.text = "oops"
-        err_500 = httpx.HTTPStatusError("500", request=Mock(), response=mock_resp_500)
+        err_500 = httpx2.HTTPStatusError("500", request=Mock(), response=mock_resp_500)
         mock_resp_500.raise_for_status.side_effect = err_500
         fc._logout_response_handler(mock_resp_500)
 
         # ConnectError path
         mock_conn = Mock()
-        mock_conn.raise_for_status.side_effect = httpx.ConnectError("nope")
+        mock_conn.raise_for_status.side_effect = httpx2.ConnectError("nope")
         fc._logout_response_handler(mock_conn)
 
 
@@ -557,7 +557,7 @@ def test_current_user_fallbacks_and_failure(mock_ecs_check):
         # Fallback path: first call raises HTTPStatusError, second returns list
         def fallback(path, *args, **kwargs):
             if path.startswith("/bl-users"):
-                raise httpx.HTTPStatusError("no bl-users", request=Mock(), response=Mock())
+                raise httpx2.HTTPStatusError("no bl-users", request=Mock(), response=Mock())
             if path == "/users":
                 return [{"id": "from-users"}]
             raise RuntimeError()
@@ -608,7 +608,7 @@ def test_construct_timeout_merge_with_defaults(monkeypatch):
 
     # Provide a dict that overrides connect only
     t = fc_module.FolioClient._construct_timeout({"connect": 2.0})
-    assert isinstance(t, httpx.Timeout)
+    assert isinstance(t, httpx2.Timeout)
     # Provided value used, default read used
     assert t.connect == 2.0
     assert t.read == 11.0
@@ -616,35 +616,35 @@ def test_construct_timeout_merge_with_defaults(monkeypatch):
 
 
 def test_handle_delete_response_raises_httpx_exceptions():
-    """Test that handle_delete_response raises httpx exceptions (not FOLIO exceptions)"""
+    """Test that handle_delete_response raises httpx2 exceptions (not FOLIO exceptions)"""
     
     # Create a mock response that will raise an exception
     mock_response = Mock()
     mock_response.status_code = 500
     mock_response.text = "Internal Server Error"
-    mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+    mock_response.raise_for_status.side_effect = httpx2.HTTPStatusError(
         "500 Internal Server Error", request=Mock(), response=mock_response
     )
     
-    # The static method should raise httpx exceptions, not FOLIO exceptions
+    # The static method should raise httpx2 exceptions, not FOLIO exceptions
     # The calling method (folio_delete) has the @folio_errors decorator
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         FolioClient.handle_delete_response(mock_response, "/test")
 
 
-@patch('httpx.get')
+@patch('httpx2.get')
 def test_github_methods_raise_httpx_exceptions(mock_httpx_get):
-    """Test that GitHub-related methods raise standard httpx exceptions"""
+    """Test that GitHub-related methods raise standard httpx2 exceptions"""
     
-    # Mock httpx.get to raise an exception
+    # Mock httpx2.get to raise an exception
     mock_response = Mock()
     mock_response.status_code = 404
     mock_response.text = "Not Found"
-    mock_httpx_get.return_value.raise_for_status.side_effect = httpx.HTTPStatusError(
+    mock_httpx_get.return_value.raise_for_status.side_effect = httpx2.HTTPStatusError(
         "404 Not Found", request=Mock(), response=mock_response
     )
     
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         FolioClient.get_latest_from_github("owner", "repo", "file.json")
 
 
@@ -662,7 +662,7 @@ def test_timeout_configuration():
         )
 
         timeout_obj = client.folio_parameters.timeout
-        assert isinstance(timeout_obj, httpx.Timeout)
+        assert isinstance(timeout_obj, httpx2.Timeout)
         assert timeout_obj.connect == 60.0
         assert timeout_obj.read == 60.0
         assert timeout_obj.write == 60.0
@@ -689,7 +689,7 @@ def test_timeout_configuration_dict():
         )
         
         timeout_obj = client.folio_parameters.timeout
-        assert isinstance(timeout_obj, httpx.Timeout)
+        assert isinstance(timeout_obj, httpx2.Timeout)
         assert timeout_obj.connect == 10.0
         assert timeout_obj.read == 120.0
         assert timeout_obj.write == 30.0
@@ -697,9 +697,9 @@ def test_timeout_configuration_dict():
 
 
 def test_timeout_configuration_httpx_object():
-    """Test timeout configuration with httpx.Timeout object"""
+    """Test timeout configuration with httpx2.Timeout object"""
     
-    timeout_obj = httpx.Timeout(connect=15.0, read=45.0, write=25.0, pool=8.0)
+    timeout_obj = httpx2.Timeout(connect=15.0, read=45.0, write=25.0, pool=8.0)
     
     with folio_auth_patcher():
         client = FolioClient(
@@ -732,7 +732,7 @@ def test_timeout_configuration_none():
 
         timeout_obj = client.folio_parameters.timeout
         # When no environment variables are set, should return Timeout(timeout=None)
-        # This ensures httpx always gets a proper Timeout object with default behavior
+        # This ensures httpx2 always gets a proper Timeout object with default behavior
         assert timeout_obj is not None
         assert timeout_obj.connect is None
         assert timeout_obj.read is None
@@ -781,7 +781,7 @@ def test_http_client_creation_with_timeout():
         
         # Test sync client creation
         sync_client = client.get_folio_http_client()
-        assert isinstance(sync_client.timeout, httpx.Timeout)
+        assert isinstance(sync_client.timeout, httpx2.Timeout)
         assert sync_client.timeout.connect == 15.0
         assert sync_client.timeout.read == 180.0
         assert sync_client.timeout.write == 45.0
@@ -789,7 +789,7 @@ def test_http_client_creation_with_timeout():
         
         # Test async client creation
         async_client = client.get_folio_http_client_async()
-        assert isinstance(async_client.timeout, httpx.Timeout)
+        assert isinstance(async_client.timeout, httpx2.Timeout)
         assert async_client.timeout.connect == 15.0
         assert async_client.timeout.read == 180.0
         assert async_client.timeout.write == 45.0
@@ -810,8 +810,8 @@ def test_http_client_creation_with_no_timeout():
         
         # Test sync client creation
         sync_client = client.get_folio_http_client()
-        # httpx creates a default Timeout object when None is passed
-        assert isinstance(sync_client.timeout, httpx.Timeout)
+        # httpx2 creates a default Timeout object when None is passed
+        assert isinstance(sync_client.timeout, httpx2.Timeout)
         # All individual timeout values should be None (unlimited)
         assert sync_client.timeout.connect is None
         assert sync_client.timeout.read is None
@@ -820,7 +820,7 @@ def test_http_client_creation_with_no_timeout():
         
         # Test async client creation
         async_client = client.get_folio_http_client_async()
-        assert isinstance(async_client.timeout, httpx.Timeout)
+        assert isinstance(async_client.timeout, httpx2.Timeout)
         assert async_client.timeout.connect is None
         assert async_client.timeout.read is None
         assert async_client.timeout.write is None
@@ -919,7 +919,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client') as mock_get_client:
-                # Mock the httpx client with context manager support
+                # Mock the httpx2 client with context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 201
@@ -952,7 +952,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client') as mock_get_client:
-                # Mock the httpx client with context manager support
+                # Mock the httpx2 client with context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 201
@@ -985,7 +985,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client') as mock_get_client:
-                # Mock the httpx client with context manager support
+                # Mock the httpx2 client with context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 204
@@ -1017,7 +1017,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client') as mock_get_client:
-                # Mock the httpx client with context manager support
+                # Mock the httpx2 client with context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 204
@@ -1050,7 +1050,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client_async') as mock_get_client:
-                # Mock the async httpx client with async context manager support
+                # Mock the async httpx2 client with async context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 201
@@ -1083,7 +1083,7 @@ class TestPostPutPayloadTypes:
             mock_folio_auth.return_value = mock_auth_instance
             
             with patch.object(FolioClient, 'get_folio_http_client_async') as mock_get_client:
-                # Mock the async httpx client with async context manager support
+                # Mock the async httpx2 client with async context manager support
                 mock_client = MagicMock()
                 mock_response = Mock()
                 mock_response.status_code = 204
@@ -1111,7 +1111,7 @@ class TestPostPutPayloadTypes:
 @contextmanager
 def _folio_client_with_mock_http(is_async=False):
     """Context manager yielding (fc, mock_client) with auth and the underlying
-    httpx client mocked out, for exercising the folio_get/put/post/delete family."""
+    httpx2 client mocked out, for exercising the folio_get/put/post/delete family."""
     with folio_auth_patcher() as mock_folio_auth:
         mock_auth_instance = Mock()
         mock_auth_instance.tenant_id = "test_tenant"
@@ -1167,7 +1167,7 @@ class TestCustomHeaders:
     """Tests for the custom `headers` kwarg supported by the folio_* methods."""
 
     def test_folio_get_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_get forwards a custom headers dict to the httpx client."""
+        """Test that folio_get forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http() as (fc, mock_client):
             mock_client.get.return_value = _mock_response(
                 json_value={"id": "1"}, content=b'{"id": "1"}'
@@ -1193,7 +1193,7 @@ class TestCustomHeaders:
 
     @pytest.mark.asyncio
     async def test_folio_get_async_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_get_async forwards a custom headers dict to the httpx client."""
+        """Test that folio_get_async forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http(is_async=True) as (fc, mock_client):
             mock_client.get = AsyncMock(
                 return_value=_mock_response(json_value={"id": "1"}, content=b'{"id": "1"}')
@@ -1207,7 +1207,7 @@ class TestCustomHeaders:
             assert result == {"id": "1"}
 
     def test_folio_put_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_put forwards a custom headers dict to the httpx client."""
+        """Test that folio_put forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http() as (fc, mock_client):
             mock_client.put.return_value = _mock_response(status_code=204)
 
@@ -1219,7 +1219,7 @@ class TestCustomHeaders:
 
     @pytest.mark.asyncio
     async def test_folio_put_async_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_put_async forwards a custom headers dict to the httpx client."""
+        """Test that folio_put_async forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http(is_async=True) as (fc, mock_client):
             mock_client.put = AsyncMock(return_value=_mock_response(status_code=204))
 
@@ -1230,7 +1230,7 @@ class TestCustomHeaders:
             assert mock_client.put.call_args[1]["headers"] == custom_headers
 
     def test_folio_post_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_post forwards a custom headers dict to the httpx client."""
+        """Test that folio_post forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http() as (fc, mock_client):
             mock_client.post.return_value = _mock_response(
                 status_code=201, json_value={"id": "123"}, content=b'{"id": "123"}'
@@ -1244,7 +1244,7 @@ class TestCustomHeaders:
 
     @pytest.mark.asyncio
     async def test_folio_post_async_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_post_async forwards a custom headers dict to the httpx client."""
+        """Test that folio_post_async forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http(is_async=True) as (fc, mock_client):
             mock_client.post = AsyncMock(
                 return_value=_mock_response(
@@ -1259,7 +1259,7 @@ class TestCustomHeaders:
             assert mock_client.post.call_args[1]["headers"] == custom_headers
 
     def test_folio_delete_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_delete forwards a custom headers dict to the httpx client."""
+        """Test that folio_delete forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http() as (fc, mock_client):
             mock_client.delete.return_value = _mock_response(status_code=204)
 
@@ -1271,7 +1271,7 @@ class TestCustomHeaders:
 
     @pytest.mark.asyncio
     async def test_folio_delete_async_forwards_custom_headers(self, mock_ecs_check):
-        """Test that folio_delete_async forwards a custom headers dict to the httpx client."""
+        """Test that folio_delete_async forwards a custom headers dict to the httpx2 client."""
         with _folio_client_with_mock_http(is_async=True) as (fc, mock_client):
             mock_client.delete = AsyncMock(return_value=_mock_response(status_code=204))
 
@@ -1561,7 +1561,7 @@ class TestGetInstanceJsonSchema:
 
             mock_404 = Mock()
             mock_404.status_code = 404
-            error_404 = httpx.HTTPStatusError(
+            error_404 = httpx2.HTTPStatusError(
                 "404 Not Found", request=Mock(), response=mock_404
             )
 
@@ -1585,12 +1585,12 @@ class TestGetInstanceJsonSchema:
 
             mock_500 = Mock()
             mock_500.status_code = 500
-            error_500 = httpx.HTTPStatusError(
+            error_500 = httpx2.HTTPStatusError(
                 "500 Server Error", request=Mock(), response=mock_500
             )
 
             with patch.object(fc, 'get_from_github', side_effect=error_500):
-                with pytest.raises(httpx.HTTPStatusError):
+                with pytest.raises(httpx2.HTTPStatusError):
                     fc.get_instance_json_schema()
 
 
@@ -1620,7 +1620,7 @@ class TestGetHoldingsSchema:
 
             mock_404 = Mock()
             mock_404.status_code = 404
-            error_404 = httpx.HTTPStatusError(
+            error_404 = httpx2.HTTPStatusError(
                 "404 Not Found", request=Mock(), response=mock_404
             )
 
@@ -1645,7 +1645,7 @@ class TestGetHoldingsSchema:
 
             mock_404 = Mock()
             mock_404.status_code = 404
-            error_404 = httpx.HTTPStatusError(
+            error_404 = httpx2.HTTPStatusError(
                 "404 Not Found", request=Mock(), response=mock_404
             )
 
@@ -1669,12 +1669,12 @@ class TestGetHoldingsSchema:
 
             mock_500 = Mock()
             mock_500.status_code = 500
-            error_500 = httpx.HTTPStatusError(
+            error_500 = httpx2.HTTPStatusError(
                 "500 Server Error", request=Mock(), response=mock_500
             )
 
             with patch.object(fc, 'get_from_github', side_effect=error_500):
-                with pytest.raises(httpx.HTTPStatusError):
+                with pytest.raises(httpx2.HTTPStatusError):
                     fc.get_holdings_schema()
 
     @patch.object(FolioClient, '_initial_ecs_check')
@@ -1685,19 +1685,19 @@ class TestGetHoldingsSchema:
 
             mock_404 = Mock()
             mock_404.status_code = 404
-            error_404 = httpx.HTTPStatusError(
+            error_404 = httpx2.HTTPStatusError(
                 "404 Not Found", request=Mock(), response=mock_404
             )
             mock_500 = Mock()
             mock_500.status_code = 500
-            error_500 = httpx.HTTPStatusError(
+            error_500 = httpx2.HTTPStatusError(
                 "500 Server Error", request=Mock(), response=mock_500
             )
 
             with patch.object(
                 fc, 'get_from_github', side_effect=[error_404, error_500]
             ):
-                with pytest.raises(httpx.HTTPStatusError):
+                with pytest.raises(httpx2.HTTPStatusError):
                     fc.get_holdings_schema()
 
 
@@ -1727,7 +1727,7 @@ class TestGetItemSchema:
 
             mock_404 = Mock()
             mock_404.status_code = 404
-            error_404 = httpx.HTTPStatusError(
+            error_404 = httpx2.HTTPStatusError(
                 "404 Not Found", request=Mock(), response=mock_404
             )
 
@@ -1751,12 +1751,12 @@ class TestGetItemSchema:
 
             mock_500 = Mock()
             mock_500.status_code = 500
-            error_500 = httpx.HTTPStatusError(
+            error_500 = httpx2.HTTPStatusError(
                 "500 Server Error", request=Mock(), response=mock_500
             )
 
             with patch.object(fc, 'get_from_github', side_effect=error_500):
-                with pytest.raises(httpx.HTTPStatusError):
+                with pytest.raises(httpx2.HTTPStatusError):
                     fc.get_item_schema()
 
 
@@ -1785,7 +1785,7 @@ class TestModuleVersionsFallback:
         with folio_auth_patcher():
             fc = FolioClient("https://example.com", "tenant", "user", "pass")
             with patch.object(
-                fc, "folio_get", side_effect=httpx.HTTPError("403")
+                fc, "folio_get", side_effect=httpx2.HTTPError("403")
             ), patch.object(fc, "folio_get_all", return_value=iter(applications)) as mock_get_all:
                 assert fc.module_versions == [
                     "mod-users-19.0.0",
@@ -1848,7 +1848,7 @@ def _mock_get(responses):
 def test_fetch_github_schema_rewrites_raml_util(ref):
     url = "https://raw.githubusercontent.com/o/r/sha/s.json"
     body = json.dumps({"$ref": ref})
-    with patch("httpx.get", _mock_get({url: body})):
+    with patch("httpx2.get", _mock_get({url: body})):
         assert FolioClient.fetch_github_schema(url) == {"$ref": f"{RAML_UTIL_URL}/x"}
 
 
@@ -1856,7 +1856,7 @@ def test_fetch_github_schema_is_idempotent():
     url = "https://raw.githubusercontent.com/o/r/sha/s.json"
     original = {"$ref": f"{RAML_UTIL_URL}/schemas/tags.schema", "d": "see raml-util docs"}
     body = json.dumps(original).replace("see raml-util docs", "see /raml-util docs")
-    with patch("httpx.get", _mock_get({url: body})):
+    with patch("httpx2.get", _mock_get({url: body})):
         result = FolioClient.fetch_github_schema(url)
     assert result["$ref"] == original["$ref"]
     assert result["d"] == "see /raml-util docs"
@@ -1869,7 +1869,7 @@ def test_fetch_github_schema_dereferences_deep_raml_util_ref():
         base: json.dumps({"type": "object", "properties": {"tags": {"$ref": "../../../raml-util/schemas/tags.schema"}}}),
         tags: json.dumps({"type": "object", "properties": {"tagList": {"type": "array"}}}),
     }
-    with patch("httpx.get", _mock_get(responses)):
+    with patch("httpx2.get", _mock_get(responses)):
         schema = FolioClient.fetch_github_schema(base)
         result = dereference(schema, base, FolioClient.fetch_github_schema)
     assert result["properties"]["tags"]["properties"]["tagList"] == {"type": "array"}
@@ -1880,7 +1880,7 @@ def test_fetch_github_schema_dereferences_deep_raml_util_ref():
 # currently pins, so upstream changes to how schemas are built surface as failures here.
 @pytest.fixture(scope="module")
 def acq_models_sha():
-    resp = httpx.get(
+    resp = httpx2.get(
         "https://api.github.com/repos/folio-org/mod-orders/contents/ramls/acq-models",
         headers=FolioClient.get_github_request_headers(),
         follow_redirects=True,
@@ -2067,3 +2067,34 @@ def test_composite_purchase_order_reference_numbers_is_stable():
         ]["referenceNumbers"]
         assert ref_numbers["type"] == "array"
         assert ref_numbers["items"]["description"] == "Reference number item"
+
+
+def test_construct_timeout_accepts_httpx2_float_and_dict():
+    t = httpx2.Timeout(3.0)
+    assert FolioClient._construct_timeout(t) is t
+    assert FolioClient._construct_timeout(5).connect == 5
+    assert FolioClient._construct_timeout({"connect": 2.0}).connect == 2.0
+
+
+def test_construct_timeout_rejects_legacy_httpx_timeout():
+    """A Timeout from the old httpx package gets a clear error, not a late httpx2 TypeError."""
+    legacy_cls = type("Timeout", (), {"__module__": "httpx._config"})
+    with pytest.raises(TypeError, match="httpx2.Timeout"):
+        FolioClient._construct_timeout(legacy_cls())
+
+
+@pytest.mark.parametrize("verify", [True, False, "ctx"])
+@patch.object(FolioClient, "_initial_ecs_check")
+def test_ssl_verify_forwarded_to_http_clients(mock_ecs_check, verify):
+    import ssl
+
+    verify_value = ssl.create_default_context() if verify == "ctx" else verify
+    with folio_auth_patcher() as mock_folio_auth:
+        mock_folio_auth.return_value = Mock()
+        fc = FolioClient("https://example.com", "tenant", "user", "pass", ssl_verify=verify_value)
+        with patch("folioclient.FolioClient.httpx2.Client") as sync_cls:
+            fc.get_folio_http_client()
+            assert sync_cls.call_args.kwargs["verify"] is verify_value
+        with patch("folioclient.FolioClient.httpx2.AsyncClient") as async_cls:
+            fc.get_folio_http_client_async()
+            assert async_cls.call_args.kwargs["verify"] is verify_value

@@ -1,7 +1,7 @@
 """
 Custom exceptions for the folioclient package.
 
-This module provides FOLIO-specific exceptions that wrap httpx exceptions
+This module provides FOLIO-specific exceptions that wrap httpx2 exceptions
 to give meaningful error context for library management system operations.
 """
 
@@ -20,7 +20,7 @@ from typing import (
     Awaitable,
 )
 
-import httpx
+import httpx2
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -43,13 +43,13 @@ class FolioClientClosed(FolioError):
 
 
 # Connection and network errors
-class FolioConnectionError(FolioError, httpx.RequestError):
+class FolioConnectionError(FolioError, httpx2.RequestError):
     """
     Base class for FOLIO connection-related errors.
     Raised when there are network connectivity issues with the FOLIO system.
     """
 
-    def __init__(self, message: str, *, request: httpx.Request) -> None:
+    def __init__(self, message: str, *, request: httpx2.Request) -> None:
         super().__init__(message)
         self.message = message
         self.request = request
@@ -68,7 +68,7 @@ class FolioSystemUnavailableError(FolioConnectionError):
         return f"FOLIO system unavailable: {self.message}"
 
 
-class FolioTimeoutError(FolioConnectionError, httpx.TimeoutException):
+class FolioTimeoutError(FolioConnectionError, httpx2.TimeoutException):
     """
     Raised when requests to FOLIO time out.
     Could indicate slow FOLIO modules, database issues, or network problems.
@@ -99,12 +99,14 @@ class FolioNetworkError(FolioConnectionError):
 
 
 # HTTP Status-based exceptions
-class FolioHTTPError(FolioError, httpx.HTTPStatusError):
+class FolioHTTPError(FolioError, httpx2.HTTPStatusError):
     """
     Base class for FOLIO HTTP status errors.
     """
 
-    def __init__(self, message: str, *, request: httpx.Request, response: httpx.Response) -> None:
+    def __init__(
+        self, message: str, *, request: httpx2.Request, response: httpx2.Response
+    ) -> None:
         super().__init__(message, request=request, response=response)
         self.message = message
 
@@ -133,8 +135,8 @@ class FolioAuthenticationError(FolioClientError):
         self,
         message: str = "Authentication failed - invalid credentials or expired token",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -152,8 +154,8 @@ class FolioPermissionError(FolioClientError):
         self,
         message: str = "Permission denied - insufficient FOLIO permissions",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -172,8 +174,8 @@ class FolioResourceNotFoundError(FolioClientError):
         self,
         message: str = "Resource not found - FOLIO record or endpoint missing for the request",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -191,8 +193,8 @@ class FolioDataConflictError(FolioClientError):
         self,
         message: str = "Data conflict - record may have been modified or duplicated",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -210,8 +212,8 @@ class FolioValidationError(FolioClientError):
         self,
         message: str = "Validation failed - data doesn't meet FOLIO requirements",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -229,8 +231,8 @@ class FolioRateLimitError(FolioClientError):
         self,
         message: str = "Rate limit exceeded - too many requests to FOLIO",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -248,8 +250,8 @@ class FolioBadRequestError(FolioClientError):
         self,
         message: str = "Bad request - malformed request or invalid parameters",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -278,8 +280,8 @@ class FolioInternalServerError(FolioServerError):
         self,
         message: str = "Internal server error - unexpected FOLIO system error",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -297,8 +299,8 @@ class FolioBadGatewayError(FolioServerError):
         self,
         message: str = "Bad gateway - invalid response from FOLIO module",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -316,8 +318,8 @@ class FolioServiceUnavailableError(FolioServerError):
         self,
         message: str = "Service unavailable - FOLIO system temporarily unavailable",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -335,8 +337,8 @@ class FolioGatewayTimeoutError(FolioServerError):
         self,
         message: str = "Gateway timeout - FOLIO API gateway response timeout",
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
     ) -> None:
         super().__init__(message, request=request, response=response)
 
@@ -361,15 +363,15 @@ _HTTP_STATUS_EXCEPTIONS: Dict[int, Type[FolioHTTPError]] = {
     504: FolioGatewayTimeoutError,
 }
 
-_CONNECTION_EXCEPTIONS: Dict[Type[httpx.RequestError], Type[FolioConnectionError]] = {
-    httpx.ConnectError: FolioSystemUnavailableError,
-    httpx.TimeoutException: FolioTimeoutError,
-    httpx.RemoteProtocolError: FolioProtocolError,
-    httpx.NetworkError: FolioNetworkError,
+_CONNECTION_EXCEPTIONS: Dict[Type[httpx2.RequestError], Type[FolioConnectionError]] = {
+    httpx2.ConnectError: FolioSystemUnavailableError,
+    httpx2.TimeoutException: FolioTimeoutError,
+    httpx2.RemoteProtocolError: FolioProtocolError,
+    httpx2.NetworkError: FolioNetworkError,
 }
 
 
-def _get_error_detail(response: Optional[httpx.Response]) -> str:
+def _get_error_detail(response: Optional[httpx2.Response]) -> str:
     """Extract error details from FOLIO response, safely handling any exceptions."""
     if not response:
         return "No response available"
@@ -383,7 +385,7 @@ def _get_error_detail(response: Optional[httpx.Response]) -> str:
 
 
 def _get_connection_error_message(
-    original_error: httpx.RequestError,
+    original_error: httpx2.RequestError,
 ) -> str:
     """Build a meaningful message for connection errors, falling back to class name + URL."""
     message = str(original_error).strip()
@@ -395,16 +397,16 @@ def _get_connection_error_message(
 
 
 def _create_folio_exception(
-    original_error: httpx.RequestError | httpx.HTTPStatusError,
+    original_error: httpx2.RequestError | httpx2.HTTPStatusError,
 ) -> FolioError:
-    """Create appropriate FOLIO exception based on the original httpx error."""
+    """Create appropriate FOLIO exception based on the original httpx2 error."""
 
     # Handle connection errors (no response)
     if not hasattr(original_error, "response") or original_error.response is None:
-        req_err = cast(httpx.RequestError, original_error)
+        req_err = cast(httpx2.RequestError, original_error)
         error_type = type(req_err)
         message = _get_connection_error_message(req_err)
-        # Use issubclass to match httpx exception subclasses (e.g. ReadTimeout -> TimeoutException)
+        # Use issubclass to match httpx2 subclasses (e.g. ReadTimeout -> TimeoutException)
         for httpx_base, folio_class in _CONNECTION_EXCEPTIONS.items():
             if issubclass(error_type, httpx_base):
                 return folio_class(message, request=original_error.request)
@@ -412,7 +414,7 @@ def _create_folio_exception(
         return FolioConnectionError(message, request=original_error.request)
 
     # Handle HTTP status errors (have response)
-    if isinstance(original_error, httpx.HTTPStatusError):
+    if isinstance(original_error, httpx2.HTTPStatusError):
         status_code = original_error.response.status_code
         error_detail = _get_error_detail(original_error.response)
 
@@ -459,10 +461,10 @@ def folio_errors(
 
 def folio_errors(func: Callable[P, Any]) -> Callable[P, Any]:
     """
-    Decorator that converts httpx exceptions to FOLIO-specific exceptions.
+    Decorator that converts httpx2 exceptions to FOLIO-specific exceptions.
 
-    This decorator catches both httpx.RequestError (connection issues) and
-    httpx.HTTPStatusError (HTTP status errors) and re-raises them as more
+    This decorator catches both httpx2.RequestError (connection issues) and
+    httpx2.HTTPStatusError (HTTP status errors) and re-raises them as more
     specific FOLIO exceptions with meaningful names in the FOLIO context.
 
     Works with both synchronous and asynchronous functions.
@@ -486,7 +488,7 @@ def folio_errors(func: Callable[P, Any]) -> Callable[P, Any]:
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 return await func(*args, **kwargs)
-            except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            except (httpx2.RequestError, httpx2.HTTPStatusError) as e:
                 folio_exception = _create_folio_exception(e)
                 raise folio_exception from e
 
@@ -497,7 +499,7 @@ def folio_errors(func: Callable[P, Any]) -> Callable[P, Any]:
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 return func(*args, **kwargs)
-            except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            except (httpx2.RequestError, httpx2.HTTPStatusError) as e:
                 folio_exception = _create_folio_exception(e)
                 raise folio_exception from e
 

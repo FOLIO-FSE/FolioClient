@@ -35,7 +35,7 @@ For most operations with a FOLIO system, the performance bottleneck will be send
 
 ### Connection Pooling
 
-FolioClient uses httpx with automatic connection pooling:
+FolioClient uses httpx2 with automatic connection pooling:
 
 ```python
 # Connection pooling happens automatically when you invoke FolioClient as a context manager
@@ -48,7 +48,7 @@ with FolioClient(...) as client:
 
 ### Timeout Configuration
 
-FolioClient provides granular timeout control for different aspects of HTTP connections. You can configure timeouts using environment variables, constructor parameters, or httpx.Timeout objects.
+FolioClient provides granular timeout control for different aspects of HTTP connections. You can configure timeouts using environment variables, constructor parameters, or httpx2.Timeout objects.
 
 #### Environment Variables
 
@@ -82,7 +82,7 @@ Pass timeout configuration directly to the FolioClient constructor:
 
 ```python
 from folioclient import FolioClient
-import httpx
+import httpx2
 
 # No timeout parameter - uses environment variables if set
 client = FolioClient(
@@ -125,8 +125,8 @@ client = FolioClient(
     }
 )
 
-# httpx.Timeout object (for maximum control)
-timeout_obj = httpx.Timeout(
+# httpx2.Timeout object (for maximum control)
+timeout_obj = httpx2.Timeout(
     connect=15.0,
     read=180.0, 
     write=30.0,
@@ -147,7 +147,7 @@ There's an important distinction between not specifying the `timeout` parameter 
 
 - **No `timeout` parameter**: Uses environment variables (`FOLIOCLIENT_*_TIMEOUT`) or defaults
 - **`timeout=None`**: Explicitly ignores all environment variables and sets timeout to "unlimited"
-- **`timeout=<value>`**: Uses the specified value to construct a httpx.Timeout object
+- **`timeout=<value>`**: Uses the specified value to construct a httpx2.Timeout object
 
 #### Timeout Types Explained
 
@@ -185,7 +185,7 @@ export FOLIOCLIENT_WRITE_TIMEOUT=1800
 Timeout configuration follows this priority order:
 
 1. **Constructor `timeout` parameter** (highest priority)
-   - `httpx.Timeout` object: Uses as-is, completely overrides environment variables
+   - `httpx2.Timeout` object: Uses as-is, completely overrides environment variables
    - `float/int`: Uses as single timeout for all types, overrides environment variables  
    - `dict`: **Merges with environment variables** - dict values override environment, missing dict keys filled from environment
    - `timeout=None`: Ignores all environment variables sets timeout to unlimited for all operations

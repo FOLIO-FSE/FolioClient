@@ -17,7 +17,7 @@ Environment: FOLIO Community Snapshot
 import pytest
 import asyncio
 from unittest.mock import patch
-import httpx
+import httpx2
 import os
 from uuid import uuid4
 
@@ -48,10 +48,10 @@ SNAPSHOT_EUREKA_CONFIG = {
     "gateway_url": "https://folio-etesting-snapshot-kong.ci.folio.org"
 }
 
-# pragma: warning disable=SC2068
-SNAPSHOT_2_EUREKA_CONFIG = {
-    "gateway_url": "https://folio-etesting-snapshot2-kong.ci.folio.org"
-}
+# # pragma: warning disable=SC2068
+# SNAPSHOT_2_EUREKA_CONFIG = {
+#     "gateway_url": "https://folio-etesting-snapshot2-kong.ci.folio.org"
+# }
 
 # pragma: warning disable=SC2068
 SNAPSHOT_EUREKA_ECS_CONFIG = {
@@ -70,7 +70,7 @@ BUGFEST_CONFIG = {
 }
 
 BUGFEST_NEXT_CONFIG = {
-    "gateway_url": "https://folio-etesting-sprint-kong.ci.folio.org",
+    "gateway_url": "https://kong-bugfest-trillium.int.aws.folio.org",
 }
 
 # Pytest markers
@@ -80,7 +80,7 @@ pytestmark = pytest.mark.integration
 SERVER_CONFIGS = [
     ("eureka", {**SNAPSHOT_CONFIG, **SNAPSHOT_EUREKA_CONFIG}),
     ("eureka-ecs", SNAPSHOT_EUREKA_ECS_CONFIG),
-    ("snapshot-2-eureka", {**SNAPSHOT_CONFIG, **SNAPSHOT_2_EUREKA_CONFIG}),
+    # ("snapshot-2-eureka", {**SNAPSHOT_CONFIG, **SNAPSHOT_2_EUREKA_CONFIG}),
     ("bugfest", BUGFEST_CONFIG),
     ("bugfest-next", {**BUGFEST_CONFIG, **BUGFEST_NEXT_CONFIG}),
 ]
@@ -111,7 +111,7 @@ def folio_client(server_config):
     """Create a FolioClient instance for testing using the current server_config."""
     try:
         return FolioClient(**server_config)
-    except httpx.ConnectError as e:
+    except httpx2.ConnectError as e:
         pytest.fail(f"Failed to create FolioClient for {server_config.get('gateway_url')}: {e}")
 
 
@@ -121,7 +121,7 @@ async def async_folio_client(server_config):
     try:
         async with FolioClient(**server_config) as client:
             yield client
-    except httpx.ConnectError as e:
+    except httpx2.ConnectError as e:
         pytest.fail(f"Failed to create async FolioClient for {server_config.get('gateway_url')}: {e}")
 
 
@@ -132,7 +132,7 @@ def folio_client_ecs(server_config):
         pytest.skip("Server config is not an ECS config")
     try:
         return FolioClient(**server_config)
-    except (httpx.ConnectError, httpx.HTTPStatusError) as e:
+    except (httpx2.ConnectError, httpx2.HTTPStatusError) as e:
         pytest.fail(
             "Failed to create FolioClient for ECS tests due to connection error: "
             f"{getattr(e, 'response').text or e}")

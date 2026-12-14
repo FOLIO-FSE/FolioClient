@@ -3,10 +3,10 @@
 import inspect
 import time
 import types
-import httpx
+import httpx2
 import pytest
 from unittest.mock import Mock, AsyncMock, patch
-import httpx
+import httpx2
 
 from folioclient.decorators import (
     folio_retry_on_server_error,
@@ -25,26 +25,26 @@ from folioclient.exceptions import FolioConnectionError
 
 
 def _create_mock_response(status_code: int) -> Mock:
-    """Helper to create a mock httpx.Response with a status code."""
-    mock_response = Mock(spec=httpx.Response)
+    """Helper to create a mock httpx2.Response with a status code."""
+    mock_response = Mock(spec=httpx2.Response)
     mock_response.status_code = status_code
     return mock_response
 
 
 acceptable_errors_side_effect = [
-    httpx.HTTPStatusError("error 502", request=None, response=_create_mock_response(502)),
-    httpx.HTTPStatusError("error 503", request=None, response=_create_mock_response(503)),
-    httpx.HTTPStatusError("error 504", request=None, response=_create_mock_response(504)),
+    httpx2.HTTPStatusError("error 502", request=None, response=_create_mock_response(502)),
+    httpx2.HTTPStatusError("error 503", request=None, response=_create_mock_response(503)),
+    httpx2.HTTPStatusError("error 504", request=None, response=_create_mock_response(504)),
     "test",
 ]
 
 all_errors_side_effect = acceptable_errors_side_effect.copy()
 all_errors_side_effect.insert(
-    3, httpx.HTTPStatusError("error 500", request=None, response=_create_mock_response(500))
+    3, httpx2.HTTPStatusError("error 500", request=None, response=_create_mock_response(500))
 )
 
 acceptable_auth_errors_side_effect = [
-    httpx.HTTPStatusError("error 403", request=None, response=_create_mock_response(403)),
+    httpx2.HTTPStatusError("error 403", request=None, response=_create_mock_response(403)),
     "test",
 ]
 
@@ -79,13 +79,13 @@ def test_fails_default_auth(_):
     internal_fn = Mock(
         return_value="test",
         side_effect=[
-            httpx.HTTPStatusError("test", request=None, response=_create_mock_response(401)),
+            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(401)),
             "test",
         ],
     )
     internal_fn.__name__ = "test_fn"
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         folio_retry_on_auth_error(internal_fn)()
 
     assert internal_fn.call_count == 1
@@ -98,13 +98,13 @@ def test_fails_default(_):
     internal_fn = Mock(
         return_value="test",
         side_effect=[
-            httpx.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
+            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
             "test",
         ],
     )
     internal_fn.__name__ = "test_fn"
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         folio_retry_on_server_error(internal_fn)()
 
     assert internal_fn.call_count == 1
@@ -120,7 +120,7 @@ def test_handles_single_fail(_):
     internal_fn = Mock(
         return_value="test",
         side_effect=[
-            httpx.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
+            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(502)),
             "test",
         ],
     )
@@ -143,7 +143,7 @@ def test_handles_single_fail_auth(_):
     internal_fn = Mock(
         return_value="test",
         side_effect=[
-            httpx.HTTPStatusError("test", request=None, response=_create_mock_response(403)),
+            httpx2.HTTPStatusError("test", request=None, response=_create_mock_response(403)),
             "test",
         ],
     )
@@ -259,7 +259,7 @@ def test_handles_failthrough_on_tries(_):
     )
     internal_fn.__name__ = "test_fn"
 
-    with pytest.raises(httpx.HTTPStatusError) as e:
+    with pytest.raises(httpx2.HTTPStatusError) as e:
         folio_retry_on_server_error(internal_fn)()
 
     assert internal_fn.call_count == 3
@@ -278,7 +278,7 @@ def test_handles_failthrough_on_types(_):
     internal_fn = Mock(return_value="test", side_effect=all_errors_side_effect)
     internal_fn.__name__ = "test_fn"
 
-    with pytest.raises(httpx.HTTPStatusError) as e:
+    with pytest.raises(httpx2.HTTPStatusError) as e:
         folio_retry_on_server_error(internal_fn)()
 
     assert internal_fn.call_count == 4
@@ -364,7 +364,7 @@ class TestHandleRemoteProtocolErrorDecorator:
             nonlocal call_count
             call_count += 1
             if call_count == 1:
-                raise httpx.RemoteProtocolError("Connection failed")
+                raise httpx2.RemoteProtocolError("Connection failed")
             return "success after retry"
         
         # Mock the get_folio_http_client method to return a new client
@@ -399,9 +399,9 @@ class TestHandleRemoteProtocolErrorDecorator:
 
         @handle_remote_protocol_error
         def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
+            raise httpx2.RemoteProtocolError("Connection failed")
 
-        with pytest.raises(httpx.RemoteProtocolError):
+        with pytest.raises(httpx2.RemoteProtocolError):
             test_method(client)
         
         # Should create new client even when existing client is closed
@@ -419,9 +419,9 @@ class TestHandleRemoteProtocolErrorDecorator:
 
         @handle_remote_protocol_error
         def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
+            raise httpx2.RemoteProtocolError("Connection failed")
 
-        with pytest.raises(httpx.RemoteProtocolError):
+        with pytest.raises(httpx2.RemoteProtocolError):
             test_method(client)
         
         # Should create new client
@@ -450,7 +450,7 @@ class TestHandleRemoteProtocolErrorDecorator:
             nonlocal call_count
             call_count += 1
             if call_count == 1:
-                raise httpx.RemoteProtocolError("Async connection failed")
+                raise httpx2.RemoteProtocolError("Async connection failed")
             return "async success after retry"
         
         # Mock the get_folio_http_client_async method to return a new async client
@@ -486,9 +486,9 @@ class TestHandleRemoteProtocolErrorDecorator:
 
         @handle_remote_protocol_error
         async def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
+            raise httpx2.RemoteProtocolError("Connection failed")
 
-        with pytest.raises(httpx.RemoteProtocolError):
+        with pytest.raises(httpx2.RemoteProtocolError):
             await test_method(client)
         
         # Should create new client even without existing attribute
@@ -507,9 +507,9 @@ class TestHandleRemoteProtocolErrorDecorator:
         
         @handle_remote_protocol_error
         async def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
+            raise httpx2.RemoteProtocolError("Connection failed")
         
-        with pytest.raises(httpx.RemoteProtocolError):
+        with pytest.raises(httpx2.RemoteProtocolError):
             await test_method(client)
         
         # Should not try to close already closed client, but should create new one
@@ -610,14 +610,14 @@ class TestHandleRemoteProtocolErrorDecorator:
         
         @handle_remote_protocol_error
         def test_method(self):
-            raise httpx.RemoteProtocolError("Test error")
+            raise httpx2.RemoteProtocolError("Test error")
         
         with patch('folioclient.decorators.logging.warning') as mock_log:
-            with pytest.raises(httpx.RemoteProtocolError):
+            with pytest.raises(httpx2.RemoteProtocolError):
                 test_method(client)
             
             mock_log.assert_called_once_with(
-                "Caught httpx.RemoteProtocolError. Recreate httpx.Client and retry."
+                "Caught httpx2.RemoteProtocolError. Recreate httpx2.Client and retry."
             )
 
     @pytest.mark.asyncio
@@ -632,47 +632,47 @@ class TestHandleRemoteProtocolErrorDecorator:
         
         @handle_remote_protocol_error
         async def test_method(self):
-            raise httpx.RemoteProtocolError("Test error")
+            raise httpx2.RemoteProtocolError("Test error")
         
         with patch('folioclient.decorators.logging.warning') as mock_log:
-            with pytest.raises(httpx.RemoteProtocolError):
+            with pytest.raises(httpx2.RemoteProtocolError):
                 await test_method(client)
             
             mock_log.assert_called_once_with(
-                "Caught httpx.RemoteProtocolError. Recreate httpx.AsyncClient and retry."
+                "Caught httpx2.RemoteProtocolError. Recreate httpx2.AsyncClient and retry."
             )
 
 
 def test_should_retry_server_error_and_auth():
-    mock_request = Mock(spec=httpx.Request)
+    mock_request = Mock(spec=httpx2.Request)
     
     # ConnectError should retry
-    assert should_retry_server_error(httpx.ConnectError("c", request=mock_request)) is True
+    assert should_retry_server_error(httpx2.ConnectError("c", request=mock_request)) is True
 
     # HTTP status 502/503/504 should retry
     assert should_retry_server_error(
-        httpx.HTTPStatusError("", request=mock_request, response=_create_mock_response(502))
+        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(502))
     ) is True
     assert should_retry_server_error(
-        httpx.HTTPStatusError("", request=mock_request, response=_create_mock_response(503))
+        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(503))
     ) is True
     assert should_retry_server_error(
-        httpx.HTTPStatusError("", request=mock_request, response=_create_mock_response(504))
+        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(504))
     ) is True
 
     # Other HTTP statuses should not retry
     assert should_retry_server_error(
-        httpx.HTTPStatusError("", request=mock_request, response=_create_mock_response(500))
+        httpx2.HTTPStatusError("", request=mock_request, response=_create_mock_response(500))
     ) is False
     assert should_retry_server_error(ValueError("boom")) is False
 
-    # Auth retry helper - test with actual httpx.HTTPStatusError
-    auth_error_403 = httpx.HTTPStatusError(
+    # Auth retry helper - test with actual httpx2.HTTPStatusError
+    auth_error_403 = httpx2.HTTPStatusError(
         "forbidden", request=mock_request, response=_create_mock_response(403)
     )
     assert should_retry_auth_error(auth_error_403) is True
     
-    auth_error_401 = httpx.HTTPStatusError(
+    auth_error_401 = httpx2.HTTPStatusError(
         "unauthorized", request=mock_request, response=_create_mock_response(401)
     )
     assert should_retry_auth_error(auth_error_401) is False
@@ -698,14 +698,14 @@ def test_retry_condition_classes():
     assert cond(FakeState(FakeOutcome(False))) is False
 
     # When failed with ConnectError -> True
-    mock_request = Mock(spec=httpx.Request)
-    assert cond(FakeState(FakeOutcome(True, httpx.ConnectError("x", request=mock_request)))) is True
+    mock_request = Mock(spec=httpx2.Request)
+    assert cond(FakeState(FakeOutcome(True, httpx2.ConnectError("x", request=mock_request)))) is True
 
     # AuthErrorRetryCondition
     auth_cond = AuthErrorRetryCondition()
     assert auth_cond(FakeState(FakeOutcome(False))) is False
     
-    auth_error = httpx.HTTPStatusError(
+    auth_error = httpx2.HTTPStatusError(
         "forbidden", request=mock_request, response=_create_mock_response(403)
     )
     assert auth_cond(FakeState(FakeOutcome(True, auth_error))) is True
@@ -719,7 +719,7 @@ def test_should_retry_auth_error_with_folio_connection_error():
     for response.status_code.
     """
     # Create a mock request
-    mock_request = Mock(spec=httpx.Request)
+    mock_request = Mock(spec=httpx2.Request)
     
     # Create a FolioConnectionError (has request but no response)
     folio_error = FolioConnectionError("Connection failed", request=mock_request)
@@ -905,7 +905,7 @@ def test_server_retry_retries_on_connect_error(monkeypatch):
     def flaky():
         if calls["n"] == 0:
             calls["n"] += 1
-            raise httpx.ConnectError("boom")
+            raise httpx2.ConnectError("boom")
         return "ok"
 
     assert flaky() == "ok"
@@ -921,8 +921,8 @@ def test_server_retry_retries_on_502(monkeypatch):
     def flaky():
         if calls["n"] < 2:
             calls["n"] += 1
-            resp = httpx.Response(502, request=httpx.Request("GET", "https://a"))
-            raise httpx.HTTPStatusError("bad", request=resp.request, response=resp)
+            resp = httpx2.Response(502, request=httpx2.Request("GET", "https://a"))
+            raise httpx2.HTTPStatusError("bad", request=resp.request, response=resp)
         return "ok"
 
     assert flaky() == "ok"
@@ -934,9 +934,9 @@ def test_server_retry_no_retries_propagates(monkeypatch):
 
     @folio_retry_on_server_error
     def always_fail():
-        raise httpx.ConnectError("boom")
+        raise httpx2.ConnectError("boom")
 
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(httpx2.ConnectError):
         always_fail()
 
 
@@ -953,11 +953,11 @@ def test_auth_refresh_callback_no_login_on_first_attempt(monkeypatch):
 
         @folio_retry_on_auth_error
         def call(self):
-            resp = httpx.Response(403, request=httpx.Request("GET", "https://a"))
-            raise httpx.HTTPStatusError("forbidden", request=resp.request, response=resp)
+            resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
+            raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
 
     c = C()
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(httpx2.HTTPStatusError):
         c.call()
     assert c.login_called == 0
 
@@ -978,8 +978,8 @@ def test_auth_refresh_callback_calls_login_on_retry(monkeypatch):
         def call(self):
             if self._attempts < 2:
                 self._attempts += 1
-                resp = httpx.Response(403, request=httpx.Request("GET", "https://a"))
-                raise httpx.HTTPStatusError("forbidden", request=resp.request, response=resp)
+                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
+                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
             return "ok"
 
     c = C()
@@ -1000,8 +1000,8 @@ def test_auth_refresh_callback_missing_login_is_safe(monkeypatch):
         def call(self):
             if self._attempts < 2:
                 self._attempts += 1
-                resp = httpx.Response(403, request=httpx.Request("GET", "https://a"))
-                raise httpx.HTTPStatusError("forbidden", request=resp.request, response=resp)
+                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
+                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
             return "ok"
 
     c = C()
@@ -1029,7 +1029,7 @@ def test_handle_remote_protocol_error_missing_client_attr_sync():
         def call(self):
             if not hasattr(self, "_called"):
                 self._called = True
-                raise httpx.RemoteProtocolError("rp")
+                raise httpx2.RemoteProtocolError("rp")
             return "ok"
 
     c = C()
@@ -1058,7 +1058,7 @@ def test_handle_remote_protocol_error_closed_client_sync():
         def call(self):
             if not hasattr(self, "_called"):
                 self._called = True
-                raise httpx.RemoteProtocolError("rp")
+                raise httpx2.RemoteProtocolError("rp")
             return "ok"
 
     c = C()
@@ -1198,7 +1198,7 @@ async def test_handle_remote_protocol_error_missing_client_attr_async():
         async def call(self):
             if not hasattr(self, "_called"):
                 self._called = True
-                raise httpx.RemoteProtocolError("rp")
+                raise httpx2.RemoteProtocolError("rp")
             return "ok"
 
     c = C()
@@ -1228,7 +1228,7 @@ async def test_handle_remote_protocol_error_closed_client_async():
         async def call(self):
             if not hasattr(self, "_called"):
                 self._called = True
-                raise httpx.RemoteProtocolError("rp")
+                raise httpx2.RemoteProtocolError("rp")
             return "ok"
 
     c = C()
@@ -1248,7 +1248,7 @@ def test_server_retry_decorator_retries_on_connect_error(monkeypatch):
     def flaky():
         if calls["n"] == 0:
             calls["n"] += 1
-            raise httpx.ConnectError("boom")
+            raise httpx2.ConnectError("boom")
         return "ok"
 
     assert flaky() == "ok"
@@ -1271,8 +1271,8 @@ def test_auth_retry_decorator_refreshes_login(monkeypatch):
                 self._attempts = 0
             if self._attempts < 2:
                 self._attempts += 1
-                resp = httpx.Response(403, request=httpx.Request("GET", "https://a"))
-                raise httpx.HTTPStatusError("forbidden", request=resp.request, response=resp)
+                resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
+                raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
             return "ok"
 
     d = Dummy()
@@ -1293,8 +1293,8 @@ def test_folio_retry_all_errors_combined(monkeypatch):
     def combo():
         if state["calls"] < 2:
             state["calls"] += 1
-            resp = httpx.Response(403, request=httpx.Request("GET", "https://a"))
-            raise httpx.HTTPStatusError("forbidden", request=resp.request, response=resp)
+            resp = httpx2.Response(403, request=httpx2.Request("GET", "https://a"))
+            raise httpx2.HTTPStatusError("forbidden", request=resp.request, response=resp)
         return "ok"
 
     assert combo() == "ok"
@@ -1322,7 +1322,7 @@ def test_handle_remote_protocol_error_recreates_client_sync():
         def call(self):
             if not hasattr(self, "_called"):
                 self._called = True
-                raise httpx.RemoteProtocolError("rp")
+                raise httpx2.RemoteProtocolError("rp")
             return "ok"
 
     c = C()

@@ -11,7 +11,7 @@ from typing import Any, AsyncGenerator, Dict, Generator, List, Optional, cast, T
 from urllib.parse import urljoin
 from warnings import warn
 
-import httpx
+import httpx2
 import yaml
 from openapi_schema_to_json_schema import to_json_schema
 
@@ -229,9 +229,9 @@ class FolioClient:
         tenant_id (str): The tenant ID for the FOLIO instance.
         username (str): The username for authentication.
         password (str): The password for authentication.
-        ssl_verify (bool | ssl.SSLContext), keyword-only: Whether to verify SSL certificates, or a custom SSL context. Default is True.
+        ssl_verify (bool | ssl.SSLContext), keyword-only: Whether to verify SSL certificates (True uses the operating system trust store, honoring SSL_CERT_FILE/SSL_CERT_DIR), or a custom SSL context. Default is True.
         okapi_url (keyword-only, str, optional), keyword-only: Deprecated. Use gateway_url instead.
-        timeout (float | dict | httpx.Timeout | None, optional), keyword-only: Timeout configuration for HTTP requests.
+        timeout (float | dict | httpx2.Timeout | None, optional), keyword-only: Timeout configuration for HTTP requests.
     """  # noqa: E501
 
     def __init__(
@@ -243,7 +243,7 @@ class FolioClient:
         *,
         ssl_verify: bool | ssl.SSLContext = True,
         okapi_url: str | None = None,
-        timeout: float | dict | httpx.Timeout | None | _TimeoutUnsetType = _TIMEOUT_UNSET,
+        timeout: float | dict | httpx2.Timeout | None | _TimeoutUnsetType = _TIMEOUT_UNSET,
     ):
         if okapi_url:
             warn(
@@ -258,14 +258,14 @@ class FolioClient:
         # Determine timeout value to use
         if timeout is _TIMEOUT_UNSET:
             # User didn't specify timeout, use environment variables
-            timeout_value: httpx.Timeout = FolioClient._construct_timeout_from_env()
+            timeout_value: httpx2.Timeout = FolioClient._construct_timeout_from_env()
         elif timeout is None:
             # User explicitly passed None, ignore environment variables
-            timeout_value = httpx.Timeout(None)
+            timeout_value = httpx2.Timeout(None)
         else:
-            # User passed specific value (float, dict, or httpx.Timeout)
+            # User passed specific value (float, dict, or httpx2.Timeout)
             timeout_value = FolioClient._construct_timeout(
-                cast(float | dict | httpx.Timeout, timeout)
+                cast(float | dict | httpx2.Timeout, timeout)
             )
 
         self.folio_parameters: FolioConnectionParameters = FolioConnectionParameters(
@@ -309,7 +309,7 @@ class FolioClient:
             FolioClient: The FolioClient instance.
 
         Note:
-            Instantiates httpx.Client instance for FOLIO using `self.get_folio_http_client()`
+            Instantiates httpx2.Client instance for FOLIO using `self.get_folio_http_client()`
             and performs initial ECS check.
         """
         self.httpx_client = self.get_folio_http_client()
@@ -356,12 +356,12 @@ class FolioClient:
         try:
             logout.raise_for_status()
             logger.info("Logged out")
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             if logout.status_code == 404:
                 logger.warning("Logout endpoint not found, skipping logout.")
             else:
                 logger.error(f"Logout failed: ({logout.status_code}) {logout.text}")
-        except httpx.ConnectError:
+        except httpx2.ConnectError:
             logger.warning("Logout endpoint not reachable, skipping logout.")
 
     async def __aenter__(self):
@@ -371,7 +371,7 @@ class FolioClient:
             FolioClient: The FolioClient instance.
 
         Note:
-            Instantiates httpx.Client and httpx.AsyncClient instance for FOLIO using
+            Instantiates httpx2.Client and httpx2.AsyncClient instance for FOLIO using
             `self.get_folio_http_client()` and `self.get_folio_http_client_async()`,
             and performs initial ECS check.
         """
@@ -434,44 +434,53 @@ class FolioClient:
             del self.folio_parameters
 
     @staticmethod
-    def _construct_timeout_from_env() -> httpx.Timeout:
-        """Construct httpx.Timeout object from environment variables only.
+    def _construct_timeout_from_env() -> httpx2.Timeout:
+        """Construct httpx2.Timeout object from environment variables only.
 
         Returns:
-            httpx.Timeout: Configured timeout object from environment variables.
-                          If no environment configuration is found, returns httpx.Timeout(None).
+            httpx2.Timeout: Configured timeout object from environment variables.
+                          If no environment configuration is found, returns httpx2.Timeout(None).
         """
         default_timeout_config = {k: v for k, v in TIMEOUT_CONFIG.items() if v is not None}
 
         if not default_timeout_config and HTTPX_TIMEOUT is None:
-            return httpx.Timeout(None)
+            return httpx2.Timeout(None)
 
-        return httpx.Timeout(HTTPX_TIMEOUT, **default_timeout_config)
+        return httpx2.Timeout(HTTPX_TIMEOUT, **default_timeout_config)
 
     @staticmethod
-    def _construct_timeout(timeout: float | dict | httpx.Timeout) -> httpx.Timeout:
-        """Construct httpx.Timeout object from user-provided timeout parameter.
+    def _construct_timeout(timeout: float | dict | httpx2.Timeout) -> httpx2.Timeout:
+        """Construct httpx2.Timeout object from user-provided timeout parameter.
 
         If timeout is a dict, any unspecified values will be replaced by the environment
         default values. If you want full control over every timeout value, set them explicitly
         in the dict.
 
         Args:
-            timeout: Timeout configuration - can be float, dict, or httpx.Timeout.
+            timeout: Timeout configuration - can be float, dict, or httpx2.Timeout.
 
         Returns:
-            httpx.Timeout: Configured timeout object.
+            httpx2.Timeout: Configured timeout object.
+
+        Raises:
+            TypeError: If a legacy ``httpx.Timeout`` instance is passed.
         """
-        if isinstance(timeout, httpx.Timeout):
+        if isinstance(timeout, httpx2.Timeout):
             return timeout
-        elif isinstance(timeout, dict):
+        timeout_type = type(timeout)
+        if timeout_type.__name__ == "Timeout" and timeout_type.__module__.split(".")[0] == "httpx":
+            raise TypeError(
+                "Received an httpx.Timeout. FolioClient 2.0 uses httpx2; pass an "
+                "httpx2.Timeout, a float, or a dict of connect/read/write/pool values instead."
+            )
+        if isinstance(timeout, dict):
             # For user-provided dict, merge with environment defaults
             default_timeout_config = {k: v for k, v in TIMEOUT_CONFIG.items() if v is not None}
             merged_timeout = {**default_timeout_config, **timeout}
-            return httpx.Timeout(HTTPX_TIMEOUT, **merged_timeout)
+            return httpx2.Timeout(HTTPX_TIMEOUT, **merged_timeout)
         else:
             # Handle float/int timeout
-            return httpx.Timeout(timeout)
+            return httpx2.Timeout(timeout)
 
     @property
     def okapi_url(self) -> str:
@@ -574,27 +583,27 @@ class FolioClient:
         return self.folio_parameters.ssl_verify
 
     @property
-    def http_timeout(self) -> httpx.Timeout | None:
+    def http_timeout(self) -> httpx2.Timeout | None:
         """The HTTP timeout configuration.
 
         Warning:
             DEPRECATED: This property will be removed in a future release. The return value
-            is an httpx.Timeout object which may not be compatible with other HTTP libraries.
+            is an httpx2.Timeout object which may not be compatible with other HTTP libraries.
 
-            BREAKING CHANGE: This property now returns an httpx.Timeout object instead of
+            BREAKING CHANGE: This property now returns an httpx2.Timeout object instead of
             the original timeout parameter value. This may break backwards compatibility
             if you were using this property with other HTTP libraries.
 
-        Returns the httpx.Timeout object configured during initialization,
+        Returns the httpx2.Timeout object configured during initialization,
         or None for no timeout.
 
         Returns:
-            httpx.Timeout | None: Configured timeout object for HTTP requests,
+            httpx2.Timeout | None: Configured timeout object for HTTP requests,
                 or None for no timeout.
         """
         warn(
             "FolioClient.http_timeout is deprecated and will be removed in a future release. "
-            "The returned httpx.Timeout object may not be compatible with other HTTP libraries.",
+            "The returned httpx2.Timeout object may not be compatible with other HTTP libraries.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -674,7 +683,7 @@ class FolioClient:
             path = f"/bl-users/by-username/{self.folio_parameters.username}"
             resp = self._folio_get(path, "user")
             return resp["id"]
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             logger.info("bl-users endpoint not found, trying /users endpoint instead.")
             try:
                 # Fallback to users endpoint
@@ -716,7 +725,7 @@ class FolioClient:
         try:
             resp = self.folio_get(f"/_/proxy/tenants/{self.tenant_id}/modules")
             logger.debug("Retrieved modules from /_proxy/tenants/%s/modules", self.tenant_id)
-        except httpx.HTTPError:
+        except httpx2.HTTPError:
             applications = self.folio_get_all(
                 f"/entitlements/{self.tenant_id}/applications",
                 "applicationDescriptors",
@@ -1101,9 +1110,9 @@ class FolioClient:
         return self.folio_auth.folio_refresh_token
 
     @property
-    def cookies(self) -> Optional[httpx.Cookies]:
+    def cookies(self) -> Optional[httpx2.Cookies]:
         """
-        Property that returns the httpx cookies object for the current session, and
+        Property that returns the httpx2 cookies object for the current session, and
         refreshes them if needed. Raises FolioClientClosed if the client is closed.
         """
         self.validate_client_open()
@@ -1131,7 +1140,7 @@ class FolioClient:
                     f"Connected to ECS central tenant {self.folio_parameters.tenant_id}"
                     f" ({tenant_name_map.get(self.folio_parameters.tenant_id, 'unknown')})"
                 )
-            except (httpx.HTTPError, IndexError):
+            except (httpx2.HTTPError, IndexError):
                 logger.debug(
                     f"Provided tenant_id ({self.folio_parameters.tenant_id}) is not an ECS "
                     "central tenant or user is not authorized to access mod-consortia APIs"
@@ -1189,7 +1198,7 @@ class FolioClient:
                     )
                     self._clear_cached_properties("ecs_members")
 
-                except (httpx.HTTPStatusError, IndexError) as e:
+                except (httpx2.HTTPStatusError, IndexError) as e:
                     raise ValueError(
                         f"Tenant {tenant_id} is not an ECS central tenant, or user does"
                         " not have sufficient permissions in the central tenant."
@@ -1236,7 +1245,7 @@ class FolioClient:
         self.folio_auth.tenant_id = self.ecs_central_tenant_id
         try:
             consortium = self.folio_get("/consortia", "consortia")[0]
-        except (httpx.HTTPStatusError, IndexError):
+        except (httpx2.HTTPStatusError, IndexError):
             consortium = None
         finally:
             # Use folio_auth directly to avoid recursion
@@ -1459,12 +1468,12 @@ class FolioClient:
             Any: The response data if successful, None for 204 status.
 
         Raises:
-            httpx.HTTPStatusError: For HTTP status errors (will be converted to FOLIO
+            httpx2.HTTPStatusError: For HTTP status errors (will be converted to FOLIO
                 exceptions by the calling method's @folio_errors decorator).
         """
         try:
             response.raise_for_status()
-        except httpx.HTTPStatusError:
+        except httpx2.HTTPStatusError:
             if response.status_code == 404:
                 logger.warning(f"Resource not found: {path}")
             else:
@@ -1776,10 +1785,10 @@ class FolioClient:
             offset = self.get_last_id(temp_res)
 
     def _construct_query_parameters(self, no_cql: bool = False, **kwargs) -> Dict[str, Any]:
-        """Private method to construct query parameters for folio_get or httpx client calls.
+        """Private method to construct query parameters for folio_get or httpx2 client calls.
 
         This method ensures that the query parameter is properly formatted to pass in a
-        params dictionary to httpx. If no_cql is True, it will remove any default CQL
+        params dictionary to httpx2. If no_cql is True, it will remove any default CQL
         queries such as 'cql.allRecords=1' and 'sortBy id'. This is useful for the
         handful of FOLIO APIs that do not follow the standard CQL query format and
         rely on named query parameters instead (e.g. mod-inn-reach circulation
@@ -1913,7 +1922,7 @@ class FolioClient:
         Returns:
             Any: Returns value matching key or the JSON object as a dict
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         headers = kwargs.pop("headers", {})
         if query and query_params:
@@ -1938,7 +1947,7 @@ class FolioClient:
         """
         Private async method that implements `folio_get_async`
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         if query and query_params:
             query_params = self._construct_query_parameters(query=query, **query_params)
@@ -1986,7 +1995,7 @@ class FolioClient:
             FolioGatewayTimeoutError: For 504 gateway timeout errors.
             FolioConnectionError: For network connectivity issues.
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         payload = prepare_payload(payload)
         req = self.httpx_client.put(
@@ -2071,7 +2080,7 @@ class FolioClient:
             FolioGatewayTimeoutError: For 504 gateway timeout errors.
             FolioConnectionError: For network connectivity issues.
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         payload = prepare_payload(payload)
         headers = kwargs.pop("headers", {})
@@ -2109,7 +2118,7 @@ class FolioClient:
             dict: The JSON response from FOLIO.
             None: If the response is empty.
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         payload = prepare_payload(payload)
         req = await self.async_httpx_client.post(
@@ -2154,7 +2163,7 @@ class FolioClient:
             FolioGatewayTimeoutError: For 504 gateway timeout errors.
             FolioConnectionError: For network connectivity issues.
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         req = self.httpx_client.delete(
             path,
@@ -2196,7 +2205,7 @@ class FolioClient:
             FolioGatewayTimeoutError: For 504 gateway timeout errors.
             FolioConnectionError: For network connectivity issues.
         """
-        # Ensure path doesn't start with / for httpx base_url to work properly
+        # Ensure path doesn't start with / for httpx2 base_url to work properly
         path = path.lstrip("/")
         req = await self.async_httpx_client.delete(
             path,
@@ -2206,16 +2215,16 @@ class FolioClient:
         logger.debug(UNUSED_KWARGS_DEBUG_MSG, kwargs)
         return self.handle_delete_response(req, path)
 
-    def get_folio_http_client(self) -> httpx.Client:
-        """Returns a httpx client for use in FOLIO communication.
+    def get_folio_http_client(self) -> httpx2.Client:
+        """Returns a httpx2 client for use in FOLIO communication.
 
         Creates a synchronous HTTP client configured with the appropriate
         authentication, base URL, timeout, and SSL verification settings.
 
         Returns:
-            httpx.Client: Configured HTTP client for FOLIO API calls.
+            httpx2.Client: Configured HTTP client for FOLIO API calls.
         """
-        return httpx.Client(
+        return httpx2.Client(
             timeout=self.folio_parameters.timeout,
             verify=self.folio_parameters.ssl_verify,
             base_url=self.gateway_url,
@@ -2223,16 +2232,16 @@ class FolioClient:
             headers=self.base_headers,
         )
 
-    def get_folio_http_client_async(self) -> httpx.AsyncClient:
-        """Returns an async httpx client for use in FOLIO communication.
+    def get_folio_http_client_async(self) -> httpx2.AsyncClient:
+        """Returns an async httpx2 client for use in FOLIO communication.
 
         Creates an asynchronous HTTP client configured with the appropriate
         authentication, base URL, timeout, and SSL verification settings.
 
         Returns:
-            httpx.AsyncClient: Configured async HTTP client for FOLIO API calls.
+            httpx2.AsyncClient: Configured async HTTP client for FOLIO API calls.
         """
-        return httpx.AsyncClient(
+        return httpx2.AsyncClient(
             timeout=self.folio_parameters.timeout,
             verify=self.folio_parameters.ssl_verify,
             base_url=self.gateway_url,
@@ -2263,7 +2272,7 @@ class FolioClient:
             return self.get_from_github(
                 "folio-org", "mod-inventory-storage", "/ramls/instance.json"
             )
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return self.get_from_github(
                     "folio-org",
@@ -2279,7 +2288,7 @@ class FolioClient:
             return self.get_from_github(
                 "folio-org", "mod-inventory-storage", "/ramls/holdingsrecord.json"
             )
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             if exc.response.status_code != 404:
                 raise
         try:
@@ -2288,7 +2297,7 @@ class FolioClient:
                 "mod-inventory-storage",
                 "/ramls/holdings-storage/holdingsRecord.json",
             )
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             if exc.response.status_code != 404:
                 raise
         return self.get_from_github(
@@ -2301,7 +2310,7 @@ class FolioClient:
         """Fetches the JSON Schema for items"""
         try:
             return self.get_from_github("folio-org", "mod-inventory-storage", "/ramls/item.json")
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return self.get_from_github(
                     "folio-org",
@@ -2350,11 +2359,11 @@ class FolioClient:
             dict: The latest dereferenced version of the schema from the GitHub repository.
 
         Raises:
-            httpx.HTTPStatusError: For HTTP errors from GitHub API.
-            httpx.RequestError: For network connectivity issues.
+            httpx2.HTTPStatusError: For HTTP errors from GitHub API.
+            httpx2.RequestError: For network connectivity issues.
         """
         latest_path = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-        req = httpx.get(
+        req = httpx2.get(
             latest_path,
             headers=FolioClient.get_github_request_headers(),
             timeout=HTTPX_TIMEOUT,
@@ -2384,13 +2393,13 @@ class FolioClient:
             dict: The dereferenced version of the schema from the GitHub repository.
 
         Raises:
-            httpx.HTTPStatusError: For HTTP errors from GitHub API.
-            httpx.RequestError: For network connectivity issues.
+            httpx2.HTTPStatusError: For HTTP errors from GitHub API.
+            httpx2.RequestError: For network connectivity issues.
         """
         version = self.get_module_version(repo)
         if not version:
             f_path = f"https://api.github.com/repos/{owner}/{repo}/releases/latest"
-            req = httpx.get(
+            req = httpx2.get(
                 f_path,
                 headers=FolioClient.get_github_request_headers(),
                 timeout=self.folio_parameters.timeout,
@@ -2423,10 +2432,10 @@ class FolioClient:
             The fixed schema.
 
         Raises:
-            httpx.HTTPStatusError: For HTTP errors from GitHub API.
-            httpx.RequestError: For network connectivity issues.
+            httpx2.HTTPStatusError: For HTTP errors from GitHub API.
+            httpx2.RequestError: For network connectivity issues.
         """
-        schema_response = httpx.get(
+        schema_response = httpx2.get(
             schema_url,
             headers=FolioClient.get_github_request_headers(),
             timeout=HTTPX_TIMEOUT,
@@ -2506,7 +2515,7 @@ class FolioClient:
         path = "/circulation/rules/loan-policy"
         try:
             response = self.folio_get(path, query_params=payload)
-        except httpx.HTTPError as response_error:
+        except httpx2.HTTPError as response_error:
             response_error.args += ("Request getting Loan Policy ID went wrong!",)
             raise
         lp_id = response["loanPolicyId"]
@@ -2526,7 +2535,7 @@ class FolioClient:
         print(url)
         try:
             return self.folio_put(url, user)
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             print(f"Error updating user {user['username']}: {exc}")
             raise
 
