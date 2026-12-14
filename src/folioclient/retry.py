@@ -1,0 +1,182 @@
+"""Retry policy and decorator for transient FOLIO/network failures.
+
+Retrying is split by concern:
+
+* ``FolioAuth`` (``_httpx.py``) owns 401 refresh and the 403 replay, because it can see
+  and replay the request itself.
+* ``handle_remote_protocol_error`` (``decorators.py``) owns stale keep-alive
+  connections: one immediate retry on a rebuilt client, regardless of policy.
+* This module owns backoff retries of transient failures (connection problems,
+  timeouts, 429/502/503/504). It is opt-in (``max_retries`` defaults to 0).
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+import math
+import os
+import time
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from functools import wraps
+from typing import Any, Awaitable, Callable, ParamSpec, TypeVar, overload
+
+import httpx2
+from tenacity import (
+    AsyncRetrying,
+    RetryCallState,
+    Retrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+from folioclient.exceptions import (
+    FolioNetworkError,
+    FolioProtocolError,
+    FolioSystemUnavailableError,
+)
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
+
+TRANSIENT_STATUS_CODES = frozenset({429, 502, 503, 504})
+# folio_errors translates httpx2 transport errors into FolioConnectionError subclasses that
+# are NOT httpx2.NetworkError/RemoteProtocolError, and the retry decorator sits outside
+# folio_errors, so both the raw and the translated forms must be recognized.
+_TRANSIENT_ERRORS = (
+    httpx2.NetworkError,
+    httpx2.TimeoutException,
+    httpx2.RemoteProtocolError,
+    FolioSystemUnavailableError,
+    FolioNetworkError,
+    FolioProtocolError,
+)
+_UNLIMITED = {"unlimited", "inf", "none"}
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Return True if ``exc`` is a failure worth retrying with backoff."""
+    if isinstance(exc, httpx2.HTTPStatusError):
+        return exc.response.status_code in TRANSIENT_STATUS_CODES
+    return isinstance(exc, _TRANSIENT_ERRORS)
+
+
+def _retry_after(exc: BaseException | None) -> float | None:
+    """Seconds requested by a ``Retry-After`` header on ``exc``'s response, if any."""
+    if not isinstance(exc, httpx2.HTTPStatusError):
+        return None
+    value = exc.response.headers.get("Retry-After")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (TypeError, ValueError):
+            return None
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Exponential-backoff settings for transient failures.
+
+    Attributes:
+        max_retries: Retries after the first attempt. 0 disables retrying.
+        initial_delay: Seconds to wait before the first retry.
+        factor: Multiplier applied to the delay on each further retry.
+        max_wait: Upper bound in seconds for a single wait (``inf`` for none).
+    """
+
+    max_retries: int = 0
+    initial_delay: float = 10.0
+    factor: float = 3.0
+    max_wait: float = math.inf
+
+    @classmethod
+    def from_env(cls) -> "RetryPolicy":
+        """Build a policy from the ``FOLIOCLIENT_*_SERVER_ERROR_*`` environment variables."""
+        raw_max = os.environ.get("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT")
+        if raw_max is None or raw_max.lower() in _UNLIMITED:
+            max_wait = math.inf
+        else:
+            max_wait = float(raw_max)
+        return cls(
+            max_retries=int(os.environ.get("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES") or 0),
+            initial_delay=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY") or 10.0),
+            factor=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR") or 3.0),
+            max_wait=max_wait,
+        )
+
+    def _wait(self, state: RetryCallState) -> float:
+        backoff = wait_exponential(
+            multiplier=self.initial_delay, exp_base=self.factor, max=self.max_wait
+        )(state)
+        exc = state.outcome.exception() if state.outcome else None
+        requested = _retry_after(exc)
+        return backoff if requested is None else min(max(backoff, requested), self.max_wait)
+
+    def _kwargs(self) -> dict[str, Any]:
+        return {
+            "stop": stop_after_attempt(self.max_retries + 1),
+            "wait": self._wait,
+            "retry": retry_if_exception(is_transient),
+            "before_sleep": _log_retry,
+            "reraise": True,
+        }
+
+
+def _log_retry(state: RetryCallState) -> None:
+    exc = state.outcome.exception() if state.outcome else None
+    logger.info(
+        "Retrying %s in %.3gs (attempt %d) after %s: %s",
+        getattr(state.fn, "__qualname__", state.fn),
+        state.next_action.sleep if state.next_action else 0,
+        state.attempt_number,
+        type(exc).__name__,
+        exc,
+    )
+
+
+def _policy_for(owner: object) -> RetryPolicy:
+    policy = getattr(owner, "_retry_policy", None)
+    return policy if isinstance(policy, RetryPolicy) else RetryPolicy.from_env()
+
+
+@overload
+def retry_transient(func: Callable[P, T]) -> Callable[P, T]: ...  # pragma: no cover
+
+
+@overload
+def retry_transient(
+    func: Callable[P, Awaitable[T]],
+) -> Callable[P, Awaitable[T]]: ...  # pragma: no cover
+
+
+def retry_transient(func: Callable) -> Callable:
+    """Retry an instance method on transient failures using ``self._retry_policy``.
+
+    Works for sync and async methods. The policy is read when the method is *called*,
+    so it can be set per ``FolioClient`` and environment variables are honored even
+    when set after import. Without a ``_retry_policy`` attribute, ``RetryPolicy.from_env()``
+    is used.
+    """
+    if inspect.iscoroutinefunction(func):
+
+        @wraps(func)
+        async def async_wrapper(self, *args, **kwargs):
+            retrying = AsyncRetrying(**_policy_for(self)._kwargs())
+            return await retrying(func, self, *args, **kwargs)
+
+        return async_wrapper
+
+    @wraps(func)
+    def wrapper(self, *args, **kwargs):
+        retrying = Retrying(**_policy_for(self)._kwargs())
+        return retrying(func, self, *args, **kwargs)
+
+    return wrapper

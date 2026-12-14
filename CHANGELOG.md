@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Timeouts: pass an `httpx2.Timeout`, a float, or a dict. Passing an `httpx.Timeout` raises a clear `TypeError`.
   - TLS: `ssl_verify=True` now uses the operating system trust store (via `truststore`) instead of the `certifi` bundle. `SSL_CERT_FILE` / `SSL_CERT_DIR` are still honored, and a custom `ssl.SSLContext` (for example `ssl.create_default_context(cafile=...)`) still works for private CAs. On Python 3.13+, httpx2 also applies stricter certificate validation.
 
+- Retries were reworked around a single `RetryPolicy` (new `folioclient.retry` module, also exported from `folioclient`).
+  - New `retry_policy=` keyword on `FolioClient`; the default is `RetryPolicy.from_env()`, read when the client is created rather than at import time.
+  - Transient failures now also include timeouts, `ReadError`/`WriteError` and 429 (with `Retry-After` honored), in addition to `ConnectError` and 502/503/504.
+  - **Removed**: `folio_retry_on_server_error`, `folio_retry_on_auth_error`, `folio_retry_all_errors`, `should_retry_server_error`, `should_retry_auth_error`, `ServerErrorRetryCondition`, `AuthErrorRetryCondition`, `auth_refresh_callback`, `get_server_retry_config`, `get_auth_retry_config`.
+  - **Removed**: the `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the legacy un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables. 401/403 handling lives entirely in `FolioAuth` (one refresh/replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries.
+
+### Fixed
+- `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls.
+- Connection errors, timeouts and similar transport failures were never retried by `folio_get`/`login`: `folio_errors` translated them into `FolioConnectionError` subclasses that the retry check did not recognize. They are now retried according to the `RetryPolicy`.
+
+### Changed
+- `handle_remote_protocol_error` logs through the module logger instead of the root logger.
+
 Migration:
 ```python
 # before

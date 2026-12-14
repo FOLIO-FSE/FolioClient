@@ -1,0 +1,235 @@
+"""End-to-end retry tests against a real FolioClient with a scripted transport.
+
+httpx2.Client / AsyncClient are patched so that every client folioclient builds (the
+main ones and the bare ones FolioAuth uses for login) talks to an in-process handler
+instead of the network. This exercises the real wiring: RetryPolicy on the client,
+retry_transient on the method, folio_errors exception translation, and FolioAuth.
+"""
+
+import os
+from unittest.mock import patch
+
+import httpx2
+import pytest
+
+from folioclient import FolioClient, RetryPolicy
+from folioclient.exceptions import FolioInternalServerError
+
+GATEWAY = "https://folio.test"
+_RealClient = httpx2.Client
+_RealAsyncClient = httpx2.AsyncClient
+
+
+class Script:
+    """Scripted gateway: login always works; /thing replays queued outcomes."""
+
+    def __init__(self, *outcomes):
+        self.outcomes = list(outcomes)
+        self.thing_calls = 0
+        self.login_calls = 0
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/authn/login-with-expiry"):
+            self.login_calls += 1
+            return httpx2.Response(
+                201,
+                json={
+                    "accessTokenExpiration": "2099-01-01T00:00:00Z",
+                    "refreshTokenExpiration": "2099-01-01T00:00:00Z",
+                },
+                headers=[
+                    ("set-cookie", "folioAccessToken=a; Path=/"),
+                    ("set-cookie", "folioRefreshToken=r; Path=/"),
+                ],
+            )
+        if not request.url.path.endswith("/thing"):
+            return httpx2.Response(404, json={})  # e.g. the ECS probe on __enter__
+        self.thing_calls += 1
+        outcome = self.outcomes.pop(0) if self.outcomes else httpx2.Response(200, json={"ok": 1})
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _resp(status, **headers):
+    return httpx2.Response(status, headers=headers, json={})
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    for key in list(os.environ):
+        if key.startswith("FOLIOCLIENT_"):
+            monkeypatch.delenv(key)
+
+
+@pytest.fixture
+def make_client(monkeypatch):
+    def factory(script: Script, policy: RetryPolicy | None = None) -> FolioClient:
+        class MockClient(_RealClient):
+            def __init__(self, **kwargs):
+                kwargs["transport"] = httpx2.MockTransport(script)
+                super().__init__(**kwargs)
+
+        class MockAsyncClient(_RealAsyncClient):
+            def __init__(self, **kwargs):
+                kwargs["transport"] = httpx2.MockTransport(script)
+                super().__init__(**kwargs)
+
+        monkeypatch.setattr(httpx2, "Client", MockClient)
+        monkeypatch.setattr(httpx2, "AsyncClient", MockAsyncClient)
+        return FolioClient(GATEWAY, "diku", "user", "pw", retry_policy=policy)
+
+    return factory
+
+
+@patch("time.sleep")
+def test_folio_get_retries_gateway_errors_with_backoff(sleep, make_client):
+    script = Script(_resp(502), _resp(503))
+    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=2, factor=5))
+
+    assert client.folio_get("/thing") == {"ok": 1}
+    assert script.thing_calls == 3
+    assert [c.args[0] for c in sleep.call_args_list] == [2, 10]
+
+
+@patch("time.sleep")
+def test_folio_get_retries_connect_error(sleep, make_client):
+    script = Script(httpx2.ConnectError("refused"))
+    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+
+    assert client.folio_get("/thing") == {"ok": 1}
+    assert script.thing_calls == 2
+
+
+@patch("time.sleep")
+def test_folio_get_retries_timeout(sleep, make_client):
+    script = Script(httpx2.ReadTimeout("slow"))
+    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+
+    assert client.folio_get("/thing") == {"ok": 1}
+    assert script.thing_calls == 2
+
+
+@patch("time.sleep")
+def test_folio_get_honors_retry_after(sleep, make_client):
+    script = Script(_resp(429, **{"Retry-After": "7"}))
+    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+
+    client.folio_get("/thing")
+    assert sleep.call_args[0][0] == 7
+
+
+@patch("time.sleep")
+def test_folio_get_does_not_retry_500(sleep, make_client):
+    script = Script(_resp(500))
+    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=1))
+
+    with pytest.raises(FolioInternalServerError):
+        client.folio_get("/thing")
+    assert script.thing_calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
+def test_folio_get_gives_up_after_max_retries(sleep, make_client):
+    script = Script(_resp(502), _resp(502), _resp(502))
+    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+
+    with pytest.raises(httpx2.HTTPStatusError) as exc:
+        client.folio_get("/thing")
+    assert exc.value.response.status_code == 502
+    assert script.thing_calls == 2
+
+
+def test_default_policy_does_not_retry(make_client):
+    script = Script(_resp(502))
+    client = make_client(script)  # RetryPolicy.from_env() -> no retries
+
+    with pytest.raises(httpx2.HTTPStatusError):
+        client.folio_get("/thing")
+    assert script.thing_calls == 1
+
+
+@patch("time.sleep")
+def test_policy_comes_from_env_when_not_passed(sleep, make_client, monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "4")
+    script = Script(_resp(503))
+    client = make_client(script)
+
+    client.folio_get("/thing")
+    assert sleep.call_args[0][0] == 4
+
+
+@patch("time.sleep")
+def test_persistent_403_is_not_multiplied_by_retries(sleep, make_client, monkeypatch):
+    """403 is FolioAuth's job (one delayed replay); the retry policy must not repeat it."""
+    monkeypatch.setenv("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", "0")
+    script = Script(_resp(403), _resp(403), _resp(403), _resp(403))
+    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=1))
+
+    with pytest.raises(httpx2.HTTPStatusError):
+        client.folio_get("/thing")
+    assert script.thing_calls == 2
+
+
+@patch("time.sleep")
+def test_login_is_retried(sleep, monkeypatch):
+    """login() retries gateway errors from /authn/login-with-expiry."""
+    calls = {"n": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/authn/login-with-expiry"):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return _resp(503)
+            return Script()(request)
+        return httpx2.Response(200, json={})
+
+    class MockClient(_RealClient):
+        def __init__(self, **kwargs):
+            kwargs["transport"] = httpx2.MockTransport(handler)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(httpx2, "Client", MockClient)
+    FolioClient(GATEWAY, "diku", "user", "pw", retry_policy=RetryPolicy(1, 1))
+    assert calls["n"] == 2
+
+
+@pytest.mark.asyncio
+async def test_folio_get_async_retries_with_backoff(make_client):
+    script = Script(_resp(502), httpx2.ConnectError("refused"))
+    client = make_client(script, RetryPolicy(max_retries=2, initial_delay=0.001, factor=1))
+
+    assert await client.folio_get_async("/thing") == {"ok": 1}
+    assert script.thing_calls == 3
+
+
+@pytest.mark.asyncio
+async def test_folio_get_async_does_not_retry_500(make_client):
+    script = Script(_resp(500))
+    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=0.001))
+
+    with pytest.raises(FolioInternalServerError):
+        await client.folio_get_async("/thing")
+    assert script.thing_calls == 1
+
+
+def test_remote_protocol_error_rebuilds_client_once_without_policy(make_client):
+    """Stale-connection recovery is independent of RetryPolicy (default: no retries)."""
+    script = Script(httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
+    with client:
+        first = client.httpx_client
+        assert client.folio_get("/thing") == {"ok": 1}
+        assert client.httpx_client is not first
+
+
+@pytest.mark.asyncio
+async def test_async_remote_protocol_error_rebuilds_async_client(make_client):
+    script = Script(httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
+    async with client:
+        first = client.async_httpx_client
+        assert await client.folio_get_async("/thing") == {"ok": 1}
+        assert client.async_httpx_client is not first
