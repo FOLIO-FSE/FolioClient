@@ -372,3 +372,18 @@ async def test_async_writes_default_and_idempotent(make_client, write):
     await write(make_client(script, policy), idempotent=True)
     assert script.thing_calls == 3
 
+
+@patch("time.sleep")
+def test_retried_delete_that_already_took_effect_returns_none(sleep, make_client):
+    """A delete whose first attempt was processed but whose reply was lost comes back 404."""
+    script = Script(httpx2.ReadTimeout("reply lost"), httpx2.Response(404, text="Not found"))
+    client = make_client(script, _WRITE_POLICY)
+
+    assert client.folio_delete("/thing", idempotent=True) is None
+    assert script.thing_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_async_delete_of_missing_record_returns_none(make_client):
+    script = Script(httpx2.Response(404, text="Not found"))
+    assert await make_client(script).folio_delete_async("/thing") is None

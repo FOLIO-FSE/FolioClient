@@ -999,6 +999,14 @@ class TestWriteRetries:
         with pytest.raises(FolioResourceNotFoundError):
             record_set.fetch(path)
 
+    def test_deleting_a_missing_record_returns_none(self, server_config, record_set):
+        loan_type_id = record_set.create("/loan-types", {"name": f"{record_set.tag}-twice"})
+        path = f"/loan-types/{loan_type_id}"
+        with FolioClient(**server_config) as client:
+            client.folio_delete(path)
+            record_set.forget("/loan-types", loan_type_id)
+            assert client.folio_delete(path) is None  # already gone: logged, not raised
+
 
 class TestPerformanceAndLimits:
     """Test performance characteristics and limits."""

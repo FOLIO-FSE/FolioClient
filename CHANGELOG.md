@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls. Also back-ported to v1.1.2.
+- Deleting a record that no longer exists (404) now returns `None` as the `folio_delete` docs always said. The 404 was already meant to be logged and not raised, but a plain-text 404 body, which FOLIO sends, raised a raw `JSONDecodeError`. A delete reply with no JSON body now returns `None`; a JSON body is still returned. This also makes a retried `idempotent=True` delete succeed when the first attempt had already gone through. Also back-ported to v1.1.3.
 - Connection errors, timeouts and similar transport failures were never retried by `folio_get`/`login`: `folio_errors` translated them into `FolioConnectionError` subclasses that the retry check did not recognize. They are now retried according to the `RetryPolicy`.
 
 ### Changed
