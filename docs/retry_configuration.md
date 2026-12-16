@@ -44,7 +44,7 @@ Backoff retries apply to `folio_get`, `folio_get_async`, `login` and `async_logi
 - **Remote protocol errors**
 - **HTTP 429** (too many requests), 502 (bad gateway), 503 (service unavailable) and 504 (gateway timeout)
 
-Other errors, such as 400, 401, 404 and 500, are raised immediately unless you change the status codes (see `status_codes` below). Writes (`folio_post`, `folio_put`, `folio_delete` and their async versions) do not get backoff retries unless you opt in per call with `idempotent=True` (see [Retrying writes](#retrying-writes)), because repeating them is not always safe.
+Other errors, such as 400, 401, 404 and 500, are raised immediately unless you change the status codes (see `status_codes` below). Writes (`folio_post`, `folio_put`, `folio_delete` and their async versions) do not get backoff retries unless you opt in per call with `idempotent=True` (see [Retrying writes](#retrying-writes)), because repeating them is not always safe. The one exception is a module sidecar's 503 that shows it never forwarded the request (see [When the server asks for a retry](#when-the-server-asks-for-a-retry)).
 
 When retries are exhausted, the original FOLIO exception is raised (for example `FolioBadGatewayError`).
 
@@ -54,7 +54,9 @@ If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits 
 
 A response that carries `Retry-After` (a retryable 429 or 503) is the server asking you to try again, for example while a module sidecar is still loading its entitlements or routes, or after it dropped a stale token. For long-running unattended jobs, waiting that out is better than failing, so these responses are retried **even when `max_retries` is `0`**, up to `retry_after_retries` times (default 5). The wait is the usual backoff or the requested time, whichever is longer, capped by `max_wait`. If `max_retries` is higher than `retry_after_retries`, the higher limit applies.
 
-This applies only to statuses in `status_codes`, and, like all backoff retries, only to `folio_get`, `login` and writes called with `idempotent=True`. A 503 without a `Retry-After` header is not retried unless you set `max_retries`. Set `retry_after_retries=0` (or `FOLIOCLIENT_RETRY_AFTER_RETRIES=0`) to turn this off.
+This applies only to statuses in `status_codes`, and, like all backoff retries, only to `folio_get`, `login` and writes called with `idempotent=True`. A 503 without a `Retry-After` header is not retried unless you set `max_retries` (the sidecar codes under **Writes** below are the one exception). Set `retry_after_retries=0` (or `FOLIOCLIENT_RETRY_AFTER_RETRIES=0`) to turn this off.
+
+**Writes.** A `Retry-After` header alone does not make a write safe to repeat: it says when to try again, not that the server never processed the request. The exception is a 503 from a FOLIO module sidecar that says it stopped the request before forwarding it to the module. Its JSON body has an `errors[0].code` of `entitlements_not_loaded_error`, `routes_not_initialized_error` or `mod_users_keycloak_target_not_resolved_error`. `folio_post`, `folio_put` and `folio_delete` retry those up to `retry_after_retries` times **without** `idempotent=True`, because the module never saw the request. Any other 503 on a write, including the sidecar's `authorization_error` 503 (a module-to-module call that failed after the module had started), is retried only with `idempotent=True`.
 
 ## RetryPolicy
 

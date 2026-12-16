@@ -380,6 +380,29 @@ def test_writes_with_retry_after_are_not_retried_without_the_flag(sleep, make_cl
     assert script.thing_calls == 1
 
 
+def _sidecar_resp(code):
+    return httpx2.Response(
+        503, headers={"Retry-After": "5"}, json={"errors": [{"message": "x", "code": code}]}
+    )
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_writes_survive_a_sidecar_that_has_not_forwarded_the_request(sleep, make_client, write):
+    script = Script(_sidecar_resp("routes_not_initialized_error"))
+    write(make_client(script))  # no idempotent flag, default policy
+    assert script.thing_calls == 2
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_writes_do_not_retry_the_sidecar_egress_503(sleep, make_client, write):
+    script = Script(_sidecar_resp("authorization_error"))
+    with pytest.raises(httpx2.HTTPStatusError):
+        write(make_client(script))
+    assert script.thing_calls == 1
+
+
 @pytest.mark.parametrize("write", _WRITES)
 @patch("time.sleep")
 def test_idempotent_writes_honor_retry_after_with_retries_off(sleep, make_client, write):

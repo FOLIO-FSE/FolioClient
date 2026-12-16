@@ -60,6 +60,19 @@ _TRANSIENT_ERRORS = (
 )
 _UNLIMITED = {"unlimited", "inf", "none"}
 
+# Error codes in the body of a module sidecar's 503 that mean it stopped the request at
+# ingress (tenant entitlements or routes not loaded yet, mod-users-keycloak not resolved)
+# and never forwarded it to the module. Unlike other 503s, repeating the request is safe even
+# for a write. The sidecar's egress-401 503 (``authorization_error``) is deliberately absent:
+# the module had already started handling the request by then.
+_NOT_FORWARDED_CODES = frozenset(
+    {
+        "entitlements_not_loaded_error",
+        "routes_not_initialized_error",
+        "mod_users_keycloak_target_not_resolved_error",
+    }
+)
+
 # Handled by FolioAuth (refresh and replay), so retrying them here would multiply attempts.
 _AUTH_STATUS_CODES = frozenset({401, 403})
 
@@ -126,6 +139,16 @@ def _retry_after(exc: BaseException | None) -> float | None:
             return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
         except (TypeError, ValueError):
             return None
+
+
+def _not_forwarded(exc: BaseException | None) -> bool:
+    """True if ``exc`` is a sidecar 503 saying the request never reached the module."""
+    if not isinstance(exc, httpx2.HTTPStatusError) or exc.response.status_code != 503:
+        return False
+    try:
+        return exc.response.json()["errors"][0]["code"] in _NOT_FORWARDED_CODES
+    except (ValueError, KeyError, IndexError, TypeError, httpx2.ResponseNotRead):
+        return False
 
 
 @dataclass(frozen=True)
@@ -209,7 +232,15 @@ class RetryPolicy:
             exc is not None
             and self.retry_after_retries > 0
             and is_transient(exc, self.status_codes)
-            and _retry_after(exc) is not None
+            and (_retry_after(exc) is not None or _not_forwarded(exc))
+        )
+
+    def _unprocessed(self, exc: BaseException) -> bool:
+        """True if ``exc`` proves the request was never handled, so even a write may repeat."""
+        return (
+            self.retry_after_retries > 0
+            and is_transient(exc, self.status_codes)
+            and _not_forwarded(exc)
         )
 
     def _stop(self, state: RetryCallState) -> bool:
@@ -230,7 +261,15 @@ class RetryPolicy:
             delay = max(delay, requested)
         return min(delay, self.max_wait)
 
-    def _kwargs(self) -> dict[str, Any]:
+    def _kwargs(self, *, unprocessed_only: bool = False) -> dict[str, Any]:
+        if unprocessed_only:
+            return {
+                "stop": lambda state: state.attempt_number > self.retry_after_retries,
+                "wait": self._wait,
+                "retry": retry_if_exception(self._unprocessed),
+                "before_sleep": _log_retry,
+                "reraise": True,
+            }
         return {
             "stop": self._stop,
             "wait": self._wait,
@@ -257,25 +296,35 @@ def _policy_for(owner: object) -> RetryPolicy:
     return policy if isinstance(policy, RetryPolicy) else RetryPolicy.from_env()
 
 
-def _with_retries(func: Callable, enabled: Callable[[dict[str, Any]], bool]) -> Callable:
-    """Wrap ``func`` so it is retried per ``self._retry_policy`` when ``enabled(kwargs)``."""
+def _with_retries(
+    func: Callable,
+    enabled: Callable[[dict[str, Any]], bool],
+    *,
+    unprocessed_otherwise: bool = False,
+) -> Callable:
+    """Wrap ``func`` so it is retried per ``self._retry_policy`` when ``enabled(kwargs)``.
 
+    When not enabled and ``unprocessed_otherwise`` is set, only a failure that proves the
+    request was never handled (see ``_NOT_FORWARDED_CODES``) is retried.
+    """
     if inspect.iscoroutinefunction(func):
 
         @wraps(func)
         async def async_wrapper(self, *args, **kwargs):
-            if not enabled(kwargs):
+            on = enabled(kwargs)
+            if not on and not unprocessed_otherwise:
                 return await func(self, *args, **kwargs)
-            retrying = AsyncRetrying(**_policy_for(self)._kwargs())
+            retrying = AsyncRetrying(**_policy_for(self)._kwargs(unprocessed_only=not on))
             return await retrying(func, self, *args, **kwargs)
 
         return async_wrapper
 
     @wraps(func)
     def wrapper(self, *args, **kwargs):
-        if not enabled(kwargs):
+        on = enabled(kwargs)
+        if not on and not unprocessed_otherwise:
             return func(self, *args, **kwargs)
-        retrying = Retrying(**_policy_for(self)._kwargs())
+        retrying = Retrying(**_policy_for(self)._kwargs(unprocessed_only=not on))
         return retrying(func, self, *args, **kwargs)
 
     return wrapper
@@ -317,6 +366,9 @@ def retry_if_idempotent(func: Callable) -> Callable:
 
     For methods that change state (POST, PUT, DELETE), where repeating a request that
     may already have been processed is not always safe. The caller opts in per call; the
-    wrapped method must accept an ``idempotent`` keyword.
+    wrapped method must accept an ``idempotent`` keyword. Without the flag, a write is still
+    retried when a module sidecar answers 503 to say it never forwarded the request.
     """
-    return _with_retries(func, lambda kwargs: bool(kwargs.get("idempotent")))
+    return _with_retries(
+        func, lambda kwargs: bool(kwargs.get("idempotent")), unprocessed_otherwise=True
+    )
