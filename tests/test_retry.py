@@ -342,3 +342,125 @@ def test_from_env_rejects_auth_status_codes(monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_RETRY_STATUS_CODES", "502,403")
     with pytest.raises(ValueError, match="FolioAuth"):
         RetryPolicy.from_env()
+
+
+# --- server-directed retries (Retry-After) -------------------------------------------
+
+
+@patch("time.sleep")
+def test_retry_after_is_retried_even_with_retries_off(sleep):
+    obj = Flaky(_status_error(503, {"Retry-After": "7"}), policy=RetryPolicy(jitter=0))
+    assert obj.get() == "ok"
+    assert obj.calls == 2
+    assert sleep.call_args[0][0] == 7
+
+
+@patch("time.sleep")
+def test_retry_after_retries_limit_applies(sleep):
+    errors = [_status_error(503, {"Retry-After": "1"}) for _ in range(5)]
+    obj = Flaky(*errors, policy=RetryPolicy(jitter=0, retry_after_retries=2, initial_delay=1))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 3  # first attempt + 2 retries
+
+
+@patch("time.sleep")
+def test_retry_after_retries_zero_turns_it_off(sleep):
+    obj = Flaky(
+        _status_error(503, {"Retry-After": "1"}), policy=RetryPolicy(retry_after_retries=0)
+    )
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
+def test_503_without_retry_after_is_not_retried_with_retries_off(sleep):
+    obj = Flaky(_status_error(503), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
+def test_connection_errors_are_not_retried_with_retries_off(sleep):
+    obj = Flaky(httpx2.ConnectError("x"), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.ConnectError):
+        obj.get()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_larger_max_retries_wins_for_retry_after(sleep):
+    errors = [_status_error(503, {"Retry-After": "1"}) for _ in range(4)]
+    policy = RetryPolicy(jitter=0, max_retries=4, retry_after_retries=1, initial_delay=1)
+    obj = Flaky(*errors, policy=policy)
+    assert obj.get() == "ok"
+    assert obj.calls == 5
+
+
+@patch("time.sleep")
+def test_retry_after_on_a_status_outside_status_codes_is_not_retried(sleep):
+    policy = RetryPolicy(jitter=0, status_codes=frozenset({429}))
+    obj = Flaky(_status_error(503, {"Retry-After": "1"}), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_retry_after_on_a_non_retryable_status_is_ignored(sleep):
+    obj = Flaky(_status_error(500, {"Retry-After": "1"}), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_retry_after_cap_applies_when_retries_off(sleep):
+    obj = Flaky(
+        _status_error(503, {"Retry-After": "3600"}), policy=RetryPolicy(jitter=0, max_wait=30)
+    )
+    obj.get()
+    assert sleep.call_args[0][0] == 30
+
+
+@pytest.mark.asyncio
+@patch("asyncio.sleep")
+async def test_async_retry_after_is_retried_even_with_retries_off(sleep):
+    obj = Flaky(_status_error(503, {"Retry-After": "9"}), policy=RetryPolicy(jitter=0))
+    assert await obj.aget() == "ok"
+    assert obj.calls == 2
+    assert sleep.call_args[0][0] == 9
+
+
+def test_retry_after_retries_default_and_validation():
+    assert RetryPolicy().retry_after_retries == 5
+    with pytest.raises(ValueError, match="retry_after_retries"):
+        RetryPolicy(retry_after_retries=-1)
+
+
+def test_from_env_retry_after_retries(monkeypatch):
+    assert RetryPolicy.from_env().retry_after_retries == 5
+    monkeypatch.setenv("FOLIOCLIENT_RETRY_AFTER_RETRIES", "0")
+    assert RetryPolicy.from_env().retry_after_retries == 0
+    monkeypatch.setenv("FOLIOCLIENT_RETRY_AFTER_RETRIES", "9")
+    assert RetryPolicy.from_env().retry_after_retries == 9
+
+
+@patch("time.sleep")
+def test_429_with_retry_after_is_retried_with_retries_off(sleep):
+    obj = Flaky(_status_error(429, {"Retry-After": "7"}), policy=RetryPolicy(jitter=0))
+    assert obj.get() == "ok"
+    assert obj.calls == 2
+    assert sleep.call_args[0][0] == 7
+
+
+@patch("time.sleep")
+def test_429_without_retry_after_is_not_retried_with_retries_off(sleep):
+    obj = Flaky(_status_error(429), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1

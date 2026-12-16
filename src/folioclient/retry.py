@@ -7,7 +7,9 @@ Retrying is split by concern:
 * ``handle_remote_protocol_error`` (``decorators.py``) owns stale keep-alive
   connections: one immediate retry on a rebuilt client, regardless of policy.
 * This module owns backoff retries of transient failures (connection problems,
-  timeouts, 429/502/503/504). It is opt-in (``max_retries`` defaults to 0).
+  timeouts, 429/502/503/504). It is opt-in (``max_retries`` defaults to 0), with one
+  exception: a response that carries ``Retry-After`` is the server asking for a retry, so
+  a response that carries it is retried (``retry_after_retries``) even when ``max_retries`` is 0.
 """
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ from tenacity import (
     RetryCallState,
     Retrying,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -139,6 +140,10 @@ class RetryPolicy:
             ``Retry-After`` (``inf`` for none).
         jitter: Each wait is lengthened by a random 0 to ``jitter`` fraction of itself, so
             clients that fail together do not retry together. 0 disables it.
+        retry_after_retries: Retries allowed when the server itself asks for one by sending
+            ``Retry-After`` with a retryable status (e.g. a 503 while a module sidecar starts up).
+            Applies even when ``max_retries`` is 0; the larger of the two limits is used for
+            such a response. 0 turns this off.
         status_codes: HTTP statuses worth retrying (default 429, 502, 503, 504). Connection
             errors and timeouts are retried regardless. An empty set retries only those.
             401 and 403 are not allowed: ``FolioAuth`` owns them.
@@ -150,6 +155,7 @@ class RetryPolicy:
     max_wait: float = 300.0
     jitter: float = 0.25
     status_codes: frozenset[int] = TRANSIENT_STATUS_CODES
+    retry_after_retries: int = 5
 
     def __post_init__(self) -> None:
         codes = frozenset(self.status_codes)
@@ -159,6 +165,8 @@ class RetryPolicy:
             raise ValueError(
                 f"status_codes cannot include {auth}: 401/403 are handled by FolioAuth"
             )
+        if self.retry_after_retries < 0:
+            raise ValueError("retry_after_retries cannot be negative")
         object.__setattr__(self, "status_codes", codes)
 
     @classmethod
@@ -190,7 +198,26 @@ class RetryPolicy:
             max_wait=max_wait,
             jitter=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER") or cls.jitter),
             status_codes=status_codes,
+            retry_after_retries=int(
+                os.environ.get("FOLIOCLIENT_RETRY_AFTER_RETRIES") or cls.retry_after_retries
+            ),
         )
+
+    def _server_directed(self, exc: BaseException | None) -> bool:
+        """True if ``exc`` is a retryable HTTP error whose response sent ``Retry-After``."""
+        return (
+            exc is not None
+            and self.retry_after_retries > 0
+            and is_transient(exc, self.status_codes)
+            and _retry_after(exc) is not None
+        )
+
+    def _stop(self, state: RetryCallState) -> bool:
+        exc = state.outcome.exception() if state.outcome else None
+        limit = self.max_retries
+        if self._server_directed(exc):
+            limit = max(limit, self.retry_after_retries)
+        return state.attempt_number > limit
 
     def _wait(self, state: RetryCallState) -> float:
         delay = wait_exponential(
@@ -205,7 +232,7 @@ class RetryPolicy:
 
     def _kwargs(self) -> dict[str, Any]:
         return {
-            "stop": stop_after_attempt(self.max_retries + 1),
+            "stop": self._stop,
             "wait": self._wait,
             "retry": retry_if_exception(lambda exc: is_transient(exc, self.status_codes)),
             "before_sleep": _log_retry,
@@ -232,6 +259,7 @@ def _policy_for(owner: object) -> RetryPolicy:
 
 def _with_retries(func: Callable, enabled: Callable[[dict[str, Any]], bool]) -> Callable:
     """Wrap ``func`` so it is retried per ``self._retry_policy`` when ``enabled(kwargs)``."""
+
     if inspect.iscoroutinefunction(func):
 
         @wraps(func)

@@ -6,7 +6,7 @@ FolioClient handles transient failures in three independent places. It helps to 
 |-------|---------|--------------|---------------|
 | **Authentication flow** (`FolioAuth`) | 401 (token rejected) and 403 (often a masked transient error) | 403 delay only | Yes |
 | **Stale-connection recovery** | `RemoteProtocolError` (for example a dropped keep-alive connection) | No | Yes |
-| **Backoff retries** (`RetryPolicy`, powered by [tenacity](https://tenacity.readthedocs.io/)) | Connection errors, timeouts, 429, 502, 503, 504 | Yes | **No**, opt-in |
+| **Backoff retries** (`RetryPolicy`, powered by [tenacity](https://tenacity.readthedocs.io/)) | Connection errors, timeouts, 429, 502, 503, 504 | Yes | **No**, opt-in (except when the server sends `Retry-After`) |
 
 The rest of this page is mostly about the third layer. Backoff retries perform **no additional attempts unless you enable them**.
 
@@ -50,6 +50,12 @@ When retries are exhausted, the original FOLIO exception is raised (for example 
 
 If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits at least that long, up to `max_wait`.
 
+### When the server asks for a retry
+
+A response that carries `Retry-After` (a retryable 429 or 503) is the server asking you to try again, for example while a module sidecar is still loading its entitlements or routes, or after it dropped a stale token. For long-running unattended jobs, waiting that out is better than failing, so these responses are retried **even when `max_retries` is `0`**, up to `retry_after_retries` times (default 5). The wait is the usual backoff or the requested time, whichever is longer, capped by `max_wait`. If `max_retries` is higher than `retry_after_retries`, the higher limit applies.
+
+This applies only to statuses in `status_codes`, and, like all backoff retries, only to `folio_get`, `login` and writes called with `idempotent=True`. A 503 without a `Retry-After` header is not retried unless you set `max_retries`. Set `retry_after_retries=0` (or `FOLIOCLIENT_RETRY_AFTER_RETRIES=0`) to turn this off.
+
 ## RetryPolicy
 
 `RetryPolicy` is an immutable dataclass:
@@ -61,6 +67,7 @@ If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits 
 | `factor` | `3.0` | Multiplier applied to the delay on each further retry |
 | `max_wait` | `300.0` | Upper limit in seconds for any single wait, including `Retry-After` (`inf` for no limit) |
 | `jitter` | `0.25` | Each wait is lengthened by a random 0 to 25% of itself so that clients which fail together do not retry together (`0` disables it) |
+| `retry_after_retries` | `5` | Retries allowed when the server sends `Retry-After` with a retryable status. Applies even when `max_retries` is `0`; the larger limit wins (`0` turns it off) |
 | `status_codes` | `{429, 502, 503, 504}` | HTTP statuses to retry. Connection errors and timeouts are always retried; an empty set retries only those. `401` and `403` are rejected because `FolioAuth` handles them |
 
 Each `FolioClient` has its own policy, so two clients in one process can behave differently:
@@ -83,6 +90,7 @@ If you do not pass `retry_policy`, the policy is built from these variables **wh
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR` | `3.0` | Exponential backoff multiplier |
 | `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | `300` | Maximum single wait in seconds. `unlimited`, `inf` or `none` removes the limit |
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER` | `0.25` | Random extra wait as a fraction of each delay (`0` = none) |
+| `FOLIOCLIENT_RETRY_AFTER_RETRIES` | `5` | Retries allowed when the server sends `Retry-After` with a retryable status, even if `max_retries` is 0 (`0` = off) |
 | `FOLIOCLIENT_RETRY_STATUS_CODES` | `429,502,503,504` | Comma-separated HTTP statuses to retry. Set but empty = none (connection errors and timeouts only) |
 
 :::{warning}
@@ -221,7 +229,7 @@ client.folio_delete(f"/users/{user_id}", idempotent=True)
 await client.folio_post_async("/users", payload, idempotent=True)  # only if your request is safe to repeat
 ```
 
-The call is then retried with the client's `RetryPolicy`, exactly like `folio_get`, including `status_codes`. If `max_retries` is 0 (the default) the flag has no effect. The stale-connection replay (one immediate retry on `RemoteProtocolError`) already applies to all methods and does not need the flag.
+The call is then retried with the client's `RetryPolicy`, exactly like `folio_get`, including `status_codes`. If `max_retries` is 0 (the default) the flag only matters for a response that sends `Retry-After` (see [When the server asks for a retry](#when-the-server-asks-for-a-retry)). The stale-connection replay (one immediate retry on `RemoteProtocolError`) already applies to all methods and does not need the flag.
 
 ## Custom Methods with Retry Protection
 
@@ -260,7 +268,7 @@ class MyFolioClient(FolioClient):
 ## Troubleshooting
 
 **Retries not happening**
-- Retries are off by default. Set `max_retries` (or `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES`) above 0.
+- Retries are off by default, apart from responses that send `Retry-After`. Set `max_retries` (or `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES`) above 0.
 - Set environment variables *before* creating the client; they are read once.
 - Confirm the error is one that is retried (see [What Is Retried](#what-is-retried)). A 500, for example, is not.
 - Only `folio_get`, `folio_get_async` and login are retried automatically. Writes are retried only when called with `idempotent=True`.

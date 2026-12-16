@@ -70,7 +70,7 @@ With `ssl_verify=True` (the default), FolioClient 2.0 verifies certificates agai
 
 ### Retries
 
-Retry handling was reworked around a single `RetryPolicy`. Retries are still **off by default**. See the [Retry Configuration](retry_configuration.md) guide for the full reference.
+Retry handling was reworked around a single `RetryPolicy`. Retries are still **off by default**, with one exception: a 429/503 that carries `Retry-After` is retried up to `retry_after_retries` (default 5) times even when `max_retries` is 0. Set `retry_after_retries=0` to restore the old behavior. See the [Retry Configuration](retry_configuration.md) guide for the full reference.
 
 #### What changed
 
