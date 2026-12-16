@@ -632,6 +632,43 @@ def test_handle_delete_response_raises_httpx_exceptions():
         FolioClient.handle_delete_response(mock_response, "/test")
 
 
+@pytest.mark.parametrize(
+    "response, expected",
+    [
+        pytest.param(httpx2.Response(204), None, id="204"),
+        pytest.param(httpx2.Response(200), None, id="200-empty"),
+        pytest.param(httpx2.Response(200, json={"ok": 1}), {"ok": 1}, id="200-json"),
+        pytest.param(httpx2.Response(404, text="Not found"), None, id="404-plain-text"),
+        pytest.param(httpx2.Response(404), None, id="404-empty"),
+        pytest.param(
+            httpx2.Response(404, json={"errors": [{"message": "gone"}]}),
+            {"errors": [{"message": "gone"}]},
+            id="404-json",
+        ),
+    ],
+)
+def test_handle_delete_response_returns_json_or_none(response, expected):
+    """A 404 is swallowed; the body is returned if it is JSON, otherwise None."""
+    response.request = httpx2.Request("DELETE", "https://folio.test/things/1")
+    assert FolioClient.handle_delete_response(response, "/things/1") == expected
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 409, 500, 502])
+def test_handle_delete_response_still_raises_other_errors(status):
+    response = httpx2.Response(status, text="nope")
+    response.request = httpx2.Request("DELETE", "https://folio.test/things/1")
+    with pytest.raises(httpx2.HTTPStatusError):
+        FolioClient.handle_delete_response(response, "/things/1")
+
+
+def test_handle_delete_response_logs_404_as_warning(caplog):
+    response = httpx2.Response(404, text="Not found")
+    response.request = httpx2.Request("DELETE", "https://folio.test/things/1")
+    with caplog.at_level("WARNING", logger="FolioClient"):
+        FolioClient.handle_delete_response(response, "/things/1")
+    assert any("Resource not found: /things/1" in r.message for r in caplog.records)
+
+
 @patch('httpx2.get')
 def test_github_methods_raise_httpx_exceptions(mock_httpx_get):
     """Test that GitHub-related methods raise standard httpx2 exceptions"""
