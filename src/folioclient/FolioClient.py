@@ -2173,8 +2173,7 @@ class FolioClient:
 
         Returns:
             dict: The response from FOLIO.
-            None: If the response has no JSON body, including when the record was already
-                deleted (a 404 is logged as a warning and not raised).
+            None: If the response has no JSON body, e.g. a record that was already deleted.
 
         Raises:
             FolioAuthenticationError: For 401 authentication failures.
@@ -2220,8 +2219,7 @@ class FolioClient:
 
         Returns:
             dict: The response from FOLIO.
-            None: If the response has no JSON body, including when the record was already
-                deleted (a 404 is logged as a warning and not raised).
+            None: If the response has no JSON body, e.g. a record that was already deleted.
 
         Raises:
             FolioAuthenticationError: For 401 authentication failures.
