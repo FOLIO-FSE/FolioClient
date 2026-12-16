@@ -85,7 +85,7 @@ def make_client(monkeypatch):
 @patch("time.sleep")
 def test_folio_get_retries_gateway_errors_with_backoff(sleep, make_client):
     script = Script(_resp(502), _resp(503))
-    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=2, factor=5))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=3, initial_delay=2, factor=5))
 
     assert client.folio_get("/thing") == {"ok": 1}
     assert script.thing_calls == 3
@@ -95,7 +95,7 @@ def test_folio_get_retries_gateway_errors_with_backoff(sleep, make_client):
 @patch("time.sleep")
 def test_folio_get_retries_connect_error(sleep, make_client):
     script = Script(httpx2.ConnectError("refused"))
-    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=1, initial_delay=1))
 
     assert client.folio_get("/thing") == {"ok": 1}
     assert script.thing_calls == 2
@@ -104,7 +104,7 @@ def test_folio_get_retries_connect_error(sleep, make_client):
 @patch("time.sleep")
 def test_folio_get_retries_timeout(sleep, make_client):
     script = Script(httpx2.ReadTimeout("slow"))
-    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=1, initial_delay=1))
 
     assert client.folio_get("/thing") == {"ok": 1}
     assert script.thing_calls == 2
@@ -113,7 +113,7 @@ def test_folio_get_retries_timeout(sleep, make_client):
 @patch("time.sleep")
 def test_folio_get_honors_retry_after(sleep, make_client):
     script = Script(_resp(429, **{"Retry-After": "7"}))
-    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=1, initial_delay=1))
 
     client.folio_get("/thing")
     assert sleep.call_args[0][0] == 7
@@ -122,7 +122,7 @@ def test_folio_get_honors_retry_after(sleep, make_client):
 @patch("time.sleep")
 def test_folio_get_does_not_retry_500(sleep, make_client):
     script = Script(_resp(500))
-    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=3, initial_delay=1))
 
     with pytest.raises(FolioInternalServerError):
         client.folio_get("/thing")
@@ -133,7 +133,7 @@ def test_folio_get_does_not_retry_500(sleep, make_client):
 @patch("time.sleep")
 def test_folio_get_gives_up_after_max_retries(sleep, make_client):
     script = Script(_resp(502), _resp(502), _resp(502))
-    client = make_client(script, RetryPolicy(max_retries=1, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=1, initial_delay=1))
 
     with pytest.raises(httpx2.HTTPStatusError) as exc:
         client.folio_get("/thing")
@@ -153,6 +153,7 @@ def test_default_policy_does_not_retry(make_client):
 @patch("time.sleep")
 def test_policy_comes_from_env_when_not_passed(sleep, make_client, monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "0")
     monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "4")
     script = Script(_resp(503))
     client = make_client(script)
@@ -166,7 +167,7 @@ def test_persistent_403_is_not_multiplied_by_retries(sleep, make_client, monkeyp
     """403 is FolioAuth's job (one delayed replay); the retry policy must not repeat it."""
     monkeypatch.setenv("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", "0")
     script = Script(_resp(403), _resp(403), _resp(403), _resp(403))
-    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=1))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=3, initial_delay=1))
 
     with pytest.raises(httpx2.HTTPStatusError):
         client.folio_get("/thing")
@@ -199,7 +200,8 @@ def test_login_is_retried(sleep, monkeypatch):
 @pytest.mark.asyncio
 async def test_folio_get_async_retries_with_backoff(make_client):
     script = Script(_resp(502), httpx2.ConnectError("refused"))
-    client = make_client(script, RetryPolicy(max_retries=2, initial_delay=0.001, factor=1))
+    policy = RetryPolicy(jitter=0, max_retries=2, initial_delay=0.001, factor=1)
+    client = make_client(script, policy)
 
     assert await client.folio_get_async("/thing") == {"ok": 1}
     assert script.thing_calls == 3
@@ -208,7 +210,7 @@ async def test_folio_get_async_retries_with_backoff(make_client):
 @pytest.mark.asyncio
 async def test_folio_get_async_does_not_retry_500(make_client):
     script = Script(_resp(500))
-    client = make_client(script, RetryPolicy(max_retries=3, initial_delay=0.001))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=3, initial_delay=0.001))
 
     with pytest.raises(FolioInternalServerError):
         await client.folio_get_async("/thing")
@@ -233,3 +235,51 @@ async def test_async_remote_protocol_error_rebuilds_async_client(make_client):
         first = client.async_httpx_client
         assert await client.folio_get_async("/thing") == {"ok": 1}
         assert client.async_httpx_client is not first
+
+
+def _page(*ids):
+    return httpx2.Response(200, json={"things": [{"id": i} for i in ids]})
+
+
+# A failing second page must be retried without refetching or duplicating page one.
+# Query given -> offset pagination; no query -> id-offset pagination.
+_GET_ALL_QUERIES = [
+    pytest.param("cql.allRecords=1", id="offset"),
+    pytest.param(None, id="id-offset"),
+]
+
+
+@pytest.mark.parametrize("query", _GET_ALL_QUERIES)
+@patch("time.sleep")
+def test_folio_get_all_retries_a_failed_page(sleep, make_client, query):
+    script = Script(_page("a", "b"), _resp(502), _page("c"))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=2, initial_delay=1))
+
+    items = list(client.folio_get_all("/thing", "things", query, limit=2))
+
+    assert [i["id"] for i in items] == ["a", "b", "c"]
+    assert script.thing_calls == 3
+    assert [c.args[0] for c in sleep.call_args_list] == [1]
+
+
+@pytest.mark.parametrize("query", _GET_ALL_QUERIES)
+@patch("time.sleep")
+def test_folio_get_all_without_policy_fails_on_transient_page(sleep, make_client, query):
+    script = Script(_page("a", "b"), _resp(502))
+    client = make_client(script)
+
+    with pytest.raises(httpx2.HTTPStatusError):
+        list(client.folio_get_all("/thing", "things", query, limit=2))
+    sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", _GET_ALL_QUERIES)
+async def test_folio_get_all_async_retries_a_failed_page(make_client, query):
+    script = Script(_page("a", "b"), httpx2.ConnectError("refused"), _page("c"))
+    client = make_client(script, RetryPolicy(jitter=0, max_retries=2, initial_delay=0.001))
+
+    items = [i async for i in client.folio_get_all_async("/thing", "things", query, limit=2)]
+
+    assert [i["id"] for i in items] == ["a", "b", "c"]
+    assert script.thing_calls == 3
