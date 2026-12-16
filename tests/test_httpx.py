@@ -72,7 +72,7 @@ class DummyAsyncClient(DummyClient):
         yield req
 
 
-def make_params():
+def make_params(**overrides):
     return FolioConnectionParameters(
         gateway_url="https//folio",
         tenant_id="alpha",
@@ -80,6 +80,7 @@ def make_params():
         password="p",
         ssl_verify=False,
         timeout=httpx2.Timeout(5.0),
+        **overrides,
     )
 
 
@@ -1032,6 +1033,51 @@ def test_forbidden_retry_delay_default(monkeypatch):
 def test_forbidden_retry_delay_from_env(monkeypatch, raw, expected):
     monkeypatch.setenv("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", raw)
     assert FolioAuth._forbidden_retry_delay() == expected
+
+
+def test_retry_forbidden_defaults_to_true():
+    assert make_params().retry_forbidden is True
+
+
+def test_403_is_not_replayed_when_retry_forbidden_is_false():
+    """With the replay off for this client, the 403 goes straight back: no second request."""
+    params = make_params(retry_forbidden=False)
+    resp = DummyResponse(cookies={"folioAccessToken": "t", "folioRefreshToken": "r"})
+
+    with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
+        fa = FolioAuth(params)
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
+        next(gen)
+        with pytest.raises(StopIteration):
+            gen.send(DummyResponse(status_code=403))
+
+
+@pytest.mark.asyncio
+async def test_async_403_is_not_replayed_when_retry_forbidden_is_false():
+    params = make_params(retry_forbidden=False)
+    resp = DummyResponse(cookies={"folioAccessToken": "t", "folioRefreshToken": "r"})
+
+    with httpx_client_patcher(
+        lambda *a, **k: DummyClient(resp), lambda *a, **k: DummyAsyncClient(resp)
+    ):
+        fa = FolioAuth(params)
+        agen = fa.async_auth_flow(httpx2.Request("GET", "https//folio/x"))
+        await agen.__anext__()
+        with pytest.raises(StopAsyncIteration):
+            await agen.asend(DummyResponse(status_code=403))
+
+
+def test_retry_forbidden_false_does_not_affect_401_refresh():
+    """Only the 403 replay is switched off; a 401 still refreshes the token and replays."""
+    params = make_params(retry_forbidden=False)
+    resp = DummyResponse(cookies={"folioAccessToken": "t", "folioRefreshToken": "r"})
+
+    with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
+        fa = FolioAuth(params)
+        gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
+        next(gen)
+        replayed = gen.send(DummyResponse(status_code=401))
+        assert isinstance(replayed, httpx2.Request)
 
 
 def test_403_retry_waits_before_replaying(monkeypatch):

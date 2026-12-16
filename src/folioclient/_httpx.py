@@ -40,6 +40,9 @@ class FolioConnectionParameters:
         ssl_verify (bool): Whether to verify SSL certificates.
         timeout (httpx2.Timeout | None): Configured timeout object for HTTP requests,
             or None for unlimited timeout (default behavior)
+        retry_forbidden (bool): Whether FolioAuth replays a request once after a 403. The
+            default is True because many FOLIO platform versions report transient backend
+            errors as 403. Set False for platforms that pass real error statuses through.
     """
 
     gateway_url: str
@@ -48,6 +51,7 @@ class FolioConnectionParameters:
     password: str
     ssl_verify: bool | ssl.SSLContext
     timeout: httpx2.Timeout
+    retry_forbidden: bool = True
 
 
 class FolioAuth(httpx2.Auth):
@@ -238,6 +242,8 @@ class FolioAuth(httpx2.Auth):
             if not self._request_is_replayable(request):
                 logger.warning(self._UNREPLAYABLE_403_MESSAGE)
                 return
+            if not self._params.retry_forbidden:
+                return  # replay disabled for this client: the 403 goes back to the caller
             delay = self._forbidden_retry_delay()
             logger.debug("Received unexpected 403 Forbidden. Retrying once after %.3gs.", delay)
             if delay:
@@ -288,6 +294,8 @@ class FolioAuth(httpx2.Auth):
             if not self._request_is_replayable(request):
                 logger.warning(self._UNREPLAYABLE_403_MESSAGE)
                 return
+            if not self._params.retry_forbidden:
+                return  # replay disabled for this client: the 403 goes back to the caller
             delay = self._forbidden_retry_delay()
             logger.debug("Received unexpected 403 Forbidden. Retrying once after %.3gs.", delay)
             if delay:
@@ -483,21 +491,24 @@ class FolioAuth(httpx2.Auth):
     def _forbidden_retry_delay() -> float:
         """Seconds to wait before replaying a request that came back 403.
 
-        WHY WAIT AT ALL? FOLIO's Keycloak integration currently translates every
-        backend error that is not a 200/401/403 into a 403, so in practice a 403 is
-        frequently a *masked transient* failure -- a timeout, a 502/503, a reset
-        connection -- rather than a real permission denial. An immediate replay is
-        poorly matched to that: the condition has rarely cleared microseconds later.
+        WHY REPLAY AT ALL? In FOLIO Eureka each module's sidecar authorizes the
+        request by asking Keycloak for a permission decision. Before sidecar v4.1.0
+        (MODSIDECAR-192) any unexpected Keycloak response, such as a 5xx, was turned
+        into a 403, and a failure to reach Keycloak at all (timeout, connection
+        error) still is. So on those platform versions a 403 can be a *masked
+        transient* failure of the authorization check rather than a real permission
+        denial. An immediate replay is poorly matched to that: the condition has
+        rarely cleared microseconds later.
 
-        WHY KEEP IT SHORT? A genuine permission denial cannot be distinguished from a
-        masked transient today, so it pays this delay too. Heavier recovery belongs to
-        folio_retry_on_auth_error, which already retries 403 with exponential backoff
-        and a fresh login (though it is off by default -- see
-        FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES).
+        WHY KEEP THE WAIT SHORT? A genuine permission denial cannot be distinguished
+        from a masked transient on those versions, so it pays this delay too. Heavier
+        recovery is up to the caller's RetryPolicy, which only sees real 5xx responses.
 
-        Tunable via FOLIOCLIENT_FORBIDDEN_RETRY_DELAY; set it to 0 to restore the
-        previous immediate-replay behavior. Once FOLIO passes real status codes
-        through, 0 becomes the better default and this can be retired.
+        Tunable via FOLIOCLIENT_FORBIDDEN_RETRY_DELAY (seconds; 0 replays immediately).
+        Newer sidecars pass an unexpected Keycloak status through instead of a 403, so
+        there the replay mostly delays a genuine denial (a failure to reach Keycloak
+        is still reported as 403); turn it off per client with
+        ``FolioClient(..., retry_forbidden=False)``.
         """
         raw = os.environ.get("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", "1.0")
         try:
