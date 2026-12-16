@@ -12,7 +12,7 @@ from folioclient.exceptions import (
     FolioSystemUnavailableError,
     FolioTimeoutError,
 )
-from folioclient.retry import RetryPolicy, is_transient, retry_transient
+from folioclient.retry import RetryPolicy, is_transient, retry_if_idempotent, retry_transient
 
 
 def _status_error(code, headers=None):
@@ -450,6 +450,146 @@ def test_from_env_retry_after_retries(monkeypatch):
     assert RetryPolicy.from_env().retry_after_retries == 9
 
 
+# --- writes and sidecar "not forwarded" 503s -------------------------------------------
+
+
+def _sidecar_503(code, headers=None):
+    request = httpx2.Request("POST", "https://a")
+    response = httpx2.Response(
+        503,
+        request=request,
+        headers=headers or {"Retry-After": "5"},
+        json={"errors": [{"message": "Retry later", "code": code}]},
+    )
+    return httpx2.HTTPStatusError("503", request=request, response=response)
+
+
+class Writer:
+    def __init__(self, *errors, policy=None):
+        self.errors = list(errors)
+        self.calls = 0
+        if policy is not None:
+            self._retry_policy = policy
+
+    @retry_if_idempotent
+    def post(self, *, idempotent=False):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+    @retry_if_idempotent
+    async def apost(self, *, idempotent=False):
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return "ok"
+
+
+_NOT_FORWARDED = [
+    "entitlements_not_loaded_error",
+    "routes_not_initialized_error",
+    "mod_users_keycloak_target_not_resolved_error",
+]
+
+
+@pytest.mark.parametrize("code", _NOT_FORWARDED)
+@patch("time.sleep")
+def test_unflagged_write_retries_a_503_the_sidecar_never_forwarded(sleep, code):
+    obj = Writer(_sidecar_503(code), policy=RetryPolicy(jitter=0))
+    assert obj.post() == "ok"
+    assert obj.calls == 2
+    assert sleep.call_args[0][0] == 5
+
+
+@pytest.mark.parametrize("code", _NOT_FORWARDED)
+@patch("time.sleep")
+def test_not_forwarded_503_is_retried_without_a_retry_after_header(sleep, code):
+    obj = Writer(_sidecar_503(code, {"X-Other": "1"}), policy=RetryPolicy(jitter=0))
+    assert obj.post() == "ok"
+    assert obj.calls == 2
+
+
+@patch("time.sleep")
+def test_unflagged_write_does_not_retry_the_sidecar_egress_503(sleep):
+    # authorization_error is the egress-401 case: the module had already started the request.
+    obj = Writer(_sidecar_503("authorization_error"), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_unflagged_write_does_not_retry_a_plain_503_with_retry_after(sleep):
+    obj = Writer(_status_error(503, {"Retry-After": "5"}), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_unflagged_write_does_not_retry_connection_errors(sleep):
+    obj = Writer(httpx2.ConnectError("x"), policy=RetryPolicy(jitter=0, max_retries=3))
+    with pytest.raises(httpx2.ConnectError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_unflagged_write_limit_is_retry_after_retries_not_max_retries(sleep):
+    errors = [_sidecar_503("routes_not_initialized_error") for _ in range(6)]
+    obj = Writer(*errors, policy=RetryPolicy(jitter=0, max_retries=9, retry_after_retries=2))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 3
+
+
+@patch("time.sleep")
+def test_unflagged_write_not_forwarded_retry_can_be_turned_off(sleep):
+    obj = Writer(
+        _sidecar_503("routes_not_initialized_error"), policy=RetryPolicy(retry_after_retries=0)
+    )
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_not_forwarded_503_respects_status_codes(sleep):
+    policy = RetryPolicy(jitter=0, status_codes=frozenset({502}))
+    obj = Writer(_sidecar_503("routes_not_initialized_error"), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@pytest.mark.parametrize("body", [b"", b"not json", b"[]", b'{"errors": []}', b'{"errors": [1]}'])
+@patch("time.sleep")
+def test_unreadable_503_body_is_not_treated_as_not_forwarded(sleep, body):
+    request = httpx2.Request("POST", "https://a")
+    response = httpx2.Response(503, request=request, content=body)
+    err = httpx2.HTTPStatusError("503", request=request, response=response)
+    obj = Writer(err, policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_flagged_write_still_uses_max_retries_for_other_failures(sleep):
+    obj = Writer(httpx2.ConnectError("x"), policy=RetryPolicy(jitter=0, max_retries=1))
+    assert obj.post(idempotent=True) == "ok"
+    assert obj.calls == 2
+
+
+@pytest.mark.asyncio
+@patch("asyncio.sleep")
+async def test_async_unflagged_write_retries_a_not_forwarded_503(sleep):
+    obj = Writer(_sidecar_503("entitlements_not_loaded_error"), policy=RetryPolicy(jitter=0))
+    assert await obj.apost() == "ok"
+    assert obj.calls == 2
+
+
 @patch("time.sleep")
 def test_429_with_retry_after_is_retried_with_retries_off(sleep):
     obj = Flaky(_status_error(429, {"Retry-After": "7"}), policy=RetryPolicy(jitter=0))
@@ -463,4 +603,12 @@ def test_429_without_retry_after_is_not_retried_with_retries_off(sleep):
     obj = Flaky(_status_error(429), policy=RetryPolicy(jitter=0))
     with pytest.raises(httpx2.HTTPStatusError):
         obj.get()
+    assert obj.calls == 1
+
+
+@patch("time.sleep")
+def test_unflagged_write_does_not_retry_a_429_with_retry_after(sleep):
+    obj = Writer(_status_error(429, {"Retry-After": "7"}), policy=RetryPolicy(jitter=0))
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.post()
     assert obj.calls == 1
