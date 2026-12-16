@@ -13,7 +13,7 @@ import httpx2
 import pytest
 
 from folioclient import FolioClient, RetryPolicy
-from folioclient.exceptions import FolioInternalServerError
+from folioclient.exceptions import FolioInternalServerError, FolioPermissionError
 
 GATEWAY = "https://folio.test"
 _RealClient = httpx2.Client
@@ -64,7 +64,7 @@ def _clean_env(monkeypatch):
 
 @pytest.fixture
 def make_client(monkeypatch):
-    def factory(script: Script, policy: RetryPolicy | None = None) -> FolioClient:
+    def factory(script: Script, policy: RetryPolicy | None = None, **client_kwargs) -> FolioClient:
         class MockClient(_RealClient):
             def __init__(self, **kwargs):
                 kwargs["transport"] = httpx2.MockTransport(script)
@@ -77,7 +77,7 @@ def make_client(monkeypatch):
 
         monkeypatch.setattr(httpx2, "Client", MockClient)
         monkeypatch.setattr(httpx2, "AsyncClient", MockAsyncClient)
-        return FolioClient(GATEWAY, "diku", "user", "pw", retry_policy=policy)
+        return FolioClient(GATEWAY, "diku", "user", "pw", retry_policy=policy, **client_kwargs)
 
     return factory
 
@@ -387,3 +387,32 @@ def test_retried_delete_that_already_took_effect_returns_none(sleep, make_client
 async def test_async_delete_of_missing_record_returns_none(make_client):
     script = Script(httpx2.Response(404, text="Not found"))
     assert await make_client(script).folio_delete_async("/thing") is None
+
+
+@patch("time.sleep")
+def test_forbidden_replay_can_be_turned_off_per_client(sleep, make_client):
+    """On platforms that pass real errors through, a 403 is a genuine denial: fail at once."""
+    script = Script(_resp(403), _resp(403))
+    client = make_client(
+        script,
+        RetryPolicy(jitter=0, max_retries=3, initial_delay=1),
+        retry_forbidden=False,
+    )
+
+    with pytest.raises(FolioPermissionError):
+        client.folio_get("/thing")
+    assert script.thing_calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
+def test_forbidden_replay_setting_is_per_client(sleep, make_client, monkeypatch):
+    """The same process-wide environment gives different results per client setting."""
+    monkeypatch.setenv("FOLIOCLIENT_FORBIDDEN_RETRY_DELAY", "0")
+    calls = {}
+    for name, kwargs in (("replaying", {}), ("strict", {"retry_forbidden": False})):
+        script = Script(_resp(403), _resp(403))
+        with pytest.raises(FolioPermissionError):
+            make_client(script, **kwargs).folio_get("/thing")
+        calls[name] = script.thing_calls
+    assert calls == {"replaying": 2, "strict": 1}

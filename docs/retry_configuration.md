@@ -141,11 +141,11 @@ These are always on and are not part of `RetryPolicy`. `FolioAuth` handles them 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` | `1.0` | Seconds to wait before replaying a request that returned 403 |
+| `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` | `1.0` | Seconds to wait before replaying a request that returned 403. `0` replays immediately. To turn the replay off, use `retry_forbidden=False` (see below) |
 
 ### Why a 403 is retried at all
 
-FOLIO's Keycloak integration currently translates every backend error that is not a 200, 401 or 403 into a **403**. In practice a 403 is frequently a *masked transient failure* (a timeout, a 502/503, a dropped connection) rather than a genuine permission denial. The authentication flow therefore replays a 403 once.
+In FOLIO Eureka, each module's sidecar authorizes a request by asking Keycloak for a permission decision. Before sidecar v4.1.0 (MODSIDECAR-192), any unexpected Keycloak response, such as a 5xx, was turned into a **403**. A failure to reach Keycloak at all (a timeout or connection error) still is. On those platform versions a 403 can be a *masked transient failure* of the authorization check (a timeout, a 502/503, a dropped connection) rather than a genuine permission denial. The authentication flow therefore replays a 403 once.
 
 Because the condition has rarely cleared by the time an immediate replay reaches the server, the retry waits briefly first. The delay is deliberately short: a real permission denial cannot be distinguished from a masked transient today, so it pays the same cost.
 
@@ -157,7 +157,21 @@ export FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=3.0
 export FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=0
 ```
 
-Set it to `0` if your deployment returns 403 only for genuine permission denials, since in that case the wait is pure overhead.
+### Platforms that pass real errors through
+
+Newer sidecars (v4.1.0 and later) pass an unexpected Keycloak status (usually a 5xx) through instead of masking it as a 403. On those versions a 403 usually means a genuine permission denial, so replaying it delays the error by the wait and sends one extra request. The exception is a failure to reach Keycloak at all (a timeout or connection error), which the sidecar still reports as a 403, and the response body is the same for both kinds. With `retry_forbidden=False` that transient case is no longer absorbed by the replay. Turn the replay off for a client with `retry_forbidden=False`:
+
+```python
+client = FolioClient(..., retry_forbidden=False)
+```
+
+This is a setting on each client, not an environment variable, so one process can talk to a platform that masks errors and one that does not. Only the 403 replay is affected; a 401 still refreshes the token and replays. `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=0` is not the same thing: it still replays, just without waiting.
+
+The replay is on by default. Even on fixed sidecars a transient failure to reach Keycloak can still surface as a 403, and the response does not say which kind of 403 it is, so the replay is the cost of absorbing those. Turn it off only if you would rather see every 403 immediately.
+
+:::{important}
+On a platform that passes real errors through, transient backend failures now arrive as 502, 503 or 504 (or 500) rather than as a 403 that was replayed once. Nothing retries those unless you opt in: retries are off by default. If you relied on the single 403 replay to absorb transient failures, set `max_retries` (see [RetryPolicy](#retrypolicy)). A 500 is not retried unless you add it to `status_codes`.
+:::
 
 :::{note}
 FolioClient 1.x could also retry a 403 several more times with exponential backoff and a fresh login (`FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES`). That option was removed in 2.0. A 403 now gets a single replay.
@@ -259,7 +273,7 @@ class MyFolioClient(FolioClient):
 - Reduce `max_retries`, and check for a systemic problem causing repeated failures.
 
 **Requests that end in a 403 take about a second longer than expected**
-- The authentication flow waits `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` (default `1.0s`) before replaying a 403, because FOLIO frequently reports masked transient failures as 403. If your deployment returns 403 only for genuine permission denials, set it to `0`.
+- The authentication flow waits `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` (default `1.0s`) before replaying a 403, because FOLIO frequently reports masked transient failures as 403. If your platform passes real error statuses through (so a 403 is always a genuine denial), create the client with `retry_forbidden=False`.
 
 **A DeprecationWarning mentions an environment variable**
 - You have a retry variable from FolioClient 1.x set. It no longer does anything. See the [migration guide](migration.md).

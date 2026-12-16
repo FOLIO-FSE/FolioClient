@@ -232,6 +232,7 @@ class FolioClient:
         okapi_url (keyword-only, str, optional), keyword-only: Deprecated. Use gateway_url instead.
         timeout (float | dict | httpx2.Timeout | None, optional), keyword-only: Timeout configuration for HTTP requests.
         retry_policy (RetryPolicy, optional), keyword-only: Backoff settings for transient failures (connection errors, timeouts, 429/502/503/504). Defaults to RetryPolicy.from_env() (no retries unless FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES is set).
+        retry_forbidden (bool), keyword-only: Whether a request that gets a 403 is replayed once (after FOLIOCLIENT_FORBIDDEN_RETRY_DELAY seconds). Defaults to True because a 403 can mask a transient authorization failure (a failure to reach Keycloak is still reported as 403). Set False if you would rather see every 403 immediately.
     """  # noqa: E501
 
     def __init__(
@@ -245,6 +246,7 @@ class FolioClient:
         okapi_url: str | None = None,
         timeout: float | dict | httpx2.Timeout | None | _TimeoutUnsetType = _TIMEOUT_UNSET,
         retry_policy: RetryPolicy | None = None,
+        retry_forbidden: bool = True,
     ):
         self._retry_policy: RetryPolicy = retry_policy or RetryPolicy.from_env()
         if okapi_url:
@@ -277,6 +279,7 @@ class FolioClient:
             password=password,
             ssl_verify=ssl_verify,
             timeout=timeout_value,
+            retry_forbidden=retry_forbidden,
         )
         self.login()
         self.base_headers = {

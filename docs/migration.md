@@ -128,6 +128,8 @@ FOLIO's Keycloak integration often reports transient backend errors as 403, so i
 export FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=5
 ```
 
+If your FOLIO platform passes real error statuses through instead of masking them as 403, create the client with `retry_forbidden=False` to stop replaying 403s. On such a platform, transient failures arrive as 5xx and are only retried if you configure a `RetryPolicy` (retries are off by default), so check that you are not depending on the old 403 replay to absorb them. See [Retry Configuration](retry_configuration.md).
+
 #### Removed functions and classes
 
 These were importable from `folioclient.decorators` and are removed. Importing them raises `ImportError`.
