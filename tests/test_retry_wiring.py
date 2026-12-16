@@ -283,3 +283,18 @@ async def test_folio_get_all_async_retries_a_failed_page(make_client, query):
 
     assert [i["id"] for i in items] == ["a", "b", "c"]
     assert script.thing_calls == 3
+
+
+@patch("time.sleep")
+def test_status_codes_apply_through_a_real_client(sleep, make_client):
+    narrow = RetryPolicy(jitter=0, max_retries=3, initial_delay=1, status_codes={503})
+    script = Script(_resp(502))
+    with pytest.raises(httpx2.HTTPStatusError):
+        make_client(script, narrow).folio_get("/thing")
+    assert script.thing_calls == 1
+
+    wide = RetryPolicy(jitter=0, max_retries=3, initial_delay=1, status_codes={500})
+    script = Script(_resp(500))
+    assert make_client(script, wide).folio_get("/thing") == {"ok": 1}
+    assert script.thing_calls == 2
+

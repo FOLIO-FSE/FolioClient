@@ -261,3 +261,84 @@ def test_default_cap_limits_a_huge_retry_after(sleep):
 def test_from_env_jitter(monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "0")
     assert RetryPolicy.from_env().jitter == 0
+
+
+def test_default_status_codes():
+    assert RetryPolicy().status_codes == frozenset({429, 502, 503, 504})
+
+
+@patch("time.sleep")
+def test_status_codes_narrow_what_is_retried(sleep):
+    policy = RetryPolicy(max_retries=3, jitter=0, status_codes={503})
+    obj = Flaky(_status_error(502), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1  # 502 is no longer retried
+
+    obj = Flaky(_status_error(503), policy=policy)
+    assert obj.get() == "ok"
+    assert obj.calls == 2
+
+
+@patch("time.sleep")
+def test_status_codes_can_be_widened(sleep):
+    policy = RetryPolicy(max_retries=1, jitter=0, status_codes={500, 502})
+    obj = Flaky(_status_error(500), policy=policy)
+    assert obj.get() == "ok"
+    assert obj.calls == 2
+
+
+@patch("time.sleep")
+def test_empty_status_codes_still_retry_connection_errors(sleep):
+    policy = RetryPolicy(max_retries=2, jitter=0, status_codes=())
+    obj = Flaky(_status_error(503), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        obj.get()
+    assert obj.calls == 1
+
+    obj = Flaky(httpx2.ConnectError("refused"), policy=policy)
+    assert obj.get() == "ok"
+    assert obj.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_async_honors_status_codes():
+    policy = RetryPolicy(max_retries=2, initial_delay=0.001, jitter=0, status_codes={503})
+    obj = Flaky(_status_error(502), policy=policy)
+    with pytest.raises(httpx2.HTTPStatusError):
+        await obj.aget()
+    assert obj.calls == 1
+
+
+def test_status_codes_accepts_any_iterable_and_is_hashable():
+    policy = RetryPolicy(status_codes=[503, 504])
+    assert policy.status_codes == frozenset({503, 504})
+    hash(policy)
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_status_codes_reject_auth_codes(code):
+    with pytest.raises(ValueError, match="FolioAuth"):
+        RetryPolicy(status_codes={502, code})
+
+
+@pytest.mark.parametrize("code", [0, 99, 600, "502"])
+def test_status_codes_reject_invalid_values(code):
+    with pytest.raises(ValueError, match="100-599"):
+        RetryPolicy(status_codes={code})
+
+
+def test_from_env_status_codes(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_RETRY_STATUS_CODES", "502, 503")
+    assert RetryPolicy.from_env().status_codes == frozenset({502, 503})
+
+
+def test_from_env_empty_status_codes_means_none(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_RETRY_STATUS_CODES", "")
+    assert RetryPolicy.from_env().status_codes == frozenset()
+
+
+def test_from_env_rejects_auth_status_codes(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_RETRY_STATUS_CODES", "502,403")
+    with pytest.raises(ValueError, match="FolioAuth"):
+        RetryPolicy.from_env()

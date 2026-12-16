@@ -105,6 +105,7 @@ RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=float("inf"), ji
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR` | Unchanged |
 | `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | Unchanged (default is now `300`) |
 | — | New: `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER` |
+| — | New: `FOLIOCLIENT_RETRY_STATUS_CODES` |
 | `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` | Unchanged |
 | `FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES` | **Removed** |
 | `FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY` | **Removed** |
