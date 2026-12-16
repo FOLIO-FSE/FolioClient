@@ -703,6 +703,28 @@ class TestRetryHandlers:
         assert time.monotonic() - start >= 1
         assert injector.injected == 1
 
+    def test_get_rides_out_503_with_retry_after_when_retries_are_off(self, server_config, inject):
+        """A server-directed retry needs no max_retries, only the default policy."""
+        client = self._client(server_config, RetryPolicy(initial_delay=0.01))
+        injector = inject(_status(503, **{"Retry-After": "1"}), times=2)
+        import time
+
+        start = time.monotonic()
+        with client:
+            assert client.folio_get("/users", "users", **USERS)
+        assert time.monotonic() - start >= 2
+        assert injector.injected == 2
+
+    def test_503_without_retry_after_is_not_retried_when_retries_are_off(
+        self, server_config, inject
+    ):
+        client = self._client(server_config, RetryPolicy(initial_delay=0.01))
+        injector = inject(_status(503), times=2)
+        with client:
+            with pytest.raises(FolioServiceUnavailableError):
+                client.folio_get("/users", "users", **USERS)
+        assert injector.injected == 1
+
     def test_get_gives_up_after_max_retries(self, server_config, inject):
         client = self._client(server_config, RetryPolicy(max_retries=2, initial_delay=0.01))
         injector = inject(_status(502), times=10)

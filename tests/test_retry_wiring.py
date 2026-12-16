@@ -151,6 +151,27 @@ def test_default_policy_does_not_retry(make_client):
 
 
 @patch("time.sleep")
+def test_folio_get_rides_out_a_503_with_retry_after_by_default(sleep, make_client):
+    script = Script(_resp(503, **{"Retry-After": "5"}), _resp(503, **{"Retry-After": "5"}))
+    client = make_client(script)  # default policy: max_retries=0
+
+    assert client.folio_get("/thing") == {"ok": 1}
+    assert script.thing_calls == 3
+    assert [c.args[0] for c in sleep.call_args_list][0] >= 5
+
+
+@patch("time.sleep")
+def test_folio_get_does_not_retry_503_without_retry_after_by_default(sleep, make_client):
+    script = Script(_resp(503))
+    client = make_client(script)
+
+    with pytest.raises(httpx2.HTTPStatusError):
+        client.folio_get("/thing")
+    assert script.thing_calls == 1
+    sleep.assert_not_called()
+
+
+@patch("time.sleep")
 def test_policy_comes_from_env_when_not_passed(sleep, make_client, monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
     monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "0")
@@ -348,6 +369,23 @@ def test_idempotent_write_with_default_policy_does_not_retry(sleep, make_client)
     with pytest.raises(httpx2.HTTPStatusError):
         make_client(script).folio_post("/thing", {"a": 1}, idempotent=True)
     assert script.thing_calls == 1
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_writes_with_retry_after_are_not_retried_without_the_flag(sleep, make_client, write):
+    script = Script(_resp(503, **{"Retry-After": "5"}))
+    with pytest.raises(httpx2.HTTPStatusError):
+        write(make_client(script))
+    assert script.thing_calls == 1
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_idempotent_writes_honor_retry_after_with_retries_off(sleep, make_client, write):
+    script = Script(_resp(503, **{"Retry-After": "5"}))
+    write(make_client(script), idempotent=True)
+    assert script.thing_calls == 2
 
 
 @patch("time.sleep")
