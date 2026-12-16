@@ -2,6 +2,10 @@
 
 FolioClient supports Python 3.11 and higher. We recommend using the latest stable version of Python.
 
+```{note}
+**Upgrading from FolioClient 1.x?** Version 2.0 replaces `httpx` with `httpx2` and changes how retries are configured. See the [migration guide](migration.md).
+```
+
 ## Basic Installation
 
 Install FolioClient using pip:

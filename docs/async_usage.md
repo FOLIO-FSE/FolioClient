@@ -133,17 +133,15 @@ FolioClient's automatic retry logic works seamlessly with async operations:
 
 ```python
 import asyncio
-import os
 import httpx2
-from folioclient import FolioClient
+from folioclient import FolioClient, RetryPolicy
 from folioclient.exceptions import FolioClientClosed
 
 async def robust_async_operations():
     # Configure retries for async operations
-    os.environ['FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES'] = '3'
-    os.environ['FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES'] = '2'
-    
-    async with FolioClient(...) as client:
+    policy = RetryPolicy(max_retries=3)
+
+    async with FolioClient(..., retry_policy=policy) as client:
     
         # Async operations get automatic retry behavior
         tasks = []
@@ -163,10 +161,10 @@ async def robust_async_operations():
 
 async def safe_fetch(client, endpoint):
     try:
-        # This call includes automatic retry logic for:
-        # - Server errors (502, 503, 504)
-        # - Connection errors  
-        # - Auth errors (403) with re-authentication
+        # With a retry policy, this call retries:
+        # - Server errors (429, 502, 503, 504)
+        # - Connection errors and timeouts
+        # A 401 or 403 is replayed once by the authentication flow.
         return await client.folio_get_async(endpoint, endpoint.split('/')[-1])
     except httpx2.HTTPStatusError as e:
         print(f"HTTP error on {endpoint}: {e.response.status_code}")
@@ -192,10 +190,8 @@ The retry system provides special benefits for async operations:
 
 ```python
 async def concurrent_with_retries():
-    client = FolioClient(...)
-    
     # Configure fast retries for development
-    os.environ['FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY'] = '1.0'
+    client = FolioClient(..., retry_policy=RetryPolicy(max_retries=3, initial_delay=1.0))
     
     # Multiple concurrent operations, each with independent retry logic
     async def fetch_data(endpoint, key):

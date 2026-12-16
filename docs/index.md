@@ -93,6 +93,7 @@ asyncio.run(main())
 :hidden:
 
 installation
+migration
 quickstart
 authentication
 api/folioclient

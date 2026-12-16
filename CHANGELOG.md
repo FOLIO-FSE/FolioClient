@@ -16,25 +16,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Retries were reworked around a single `RetryPolicy` (new `folioclient.retry` module, also exported from `folioclient`).
   - New `retry_policy=` keyword on `FolioClient`; the default is `RetryPolicy.from_env()`, read when the client is created rather than at import time.
+  - Backoff defaults changed: initial delay 5s (was 10s), wait capped at 300s (was unlimited; the cap also applies to `Retry-After`), and 25% random jitter added (`jitter=`, `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER`). Retries remain off by default (`max_retries=0`); factor stays 3.
   - Transient failures now also include timeouts, `ReadError`/`WriteError` and 429 (with `Retry-After` honored), in addition to `ConnectError` and 502/503/504.
   - **Removed**: `folio_retry_on_server_error`, `folio_retry_on_auth_error`, `folio_retry_all_errors`, `should_retry_server_error`, `should_retry_auth_error`, `ServerErrorRetryCondition`, `AuthErrorRetryCondition`, `auth_refresh_callback`, `get_server_retry_config`, `get_auth_retry_config`.
-  - **Removed**: the `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the legacy un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables. 401/403 handling lives entirely in `FolioAuth` (one refresh/replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries.
+  - **Removed**: the `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the legacy un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables. 401/403 handling lives entirely in `FolioAuth` (one refresh/replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries. Setting any of the removed variables emits a `DeprecationWarning` (from `RetryPolicy.from_env()`, so when the client is created) and has no other effect.
 
 ### Fixed
-- `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls.
+- `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls. Also back-ported to v1.1.2.
 - Connection errors, timeouts and similar transport failures were never retried by `folio_get`/`login`: `folio_errors` translated them into `FolioConnectionError` subclasses that the retry check did not recognize. They are now retried according to the `RetryPolicy`.
 
 ### Changed
-- `handle_remote_protocol_error` logs through the module logger instead of the root logger.
+- `handle_remote_protocol_error` logs through the module logger (`folioclient.decorators`) instead of the root logger. Retry messages are logged by `folioclient.retry` at INFO; the old `folioclient.decorators` retry messages are gone, so update any log filters that matched them.
 
 Migration:
 ```python
 # before
 import httpx
-folio = FolioClient(..., http_timeout=httpx.Timeout(10.0))
+
+folio = FolioClient(..., timeout=httpx.Timeout(10.0))
 # after
 import httpx2
-folio = FolioClient(..., http_timeout=httpx2.Timeout(10.0))
+
+folio = FolioClient(..., timeout=httpx2.Timeout(10.0))
 ```
 
 ## v1.1.1
