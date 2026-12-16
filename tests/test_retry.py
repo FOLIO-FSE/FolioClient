@@ -97,7 +97,7 @@ def test_default_policy_does_not_retry():
 
 @patch("time.sleep")
 def test_backoff_sequence(sleep):
-    policy = RetryPolicy(max_retries=3, initial_delay=10, factor=3)
+    policy = RetryPolicy(jitter=0, max_retries=3, initial_delay=10, factor=3)
     obj = Flaky(_status_error(502), _status_error(503), _status_error(504), policy=policy)
     assert obj.get() == "ok"
     assert [c.args[0] for c in sleep.call_args_list] == [10, 30, 90]
@@ -105,7 +105,7 @@ def test_backoff_sequence(sleep):
 
 @patch("time.sleep")
 def test_max_wait_caps_delay(sleep):
-    policy = RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=40)
+    policy = RetryPolicy(jitter=0, max_retries=3, initial_delay=10, factor=3, max_wait=40)
     obj = Flaky(_status_error(502), _status_error(502), _status_error(502), policy=policy)
     obj.get()
     assert [c.args[0] for c in sleep.call_args_list] == [10, 30, 40]
@@ -113,7 +113,7 @@ def test_max_wait_caps_delay(sleep):
 
 @patch("time.sleep")
 def test_gives_up_and_reraises_original(sleep):
-    policy = RetryPolicy(max_retries=1, initial_delay=1)
+    policy = RetryPolicy(jitter=0, max_retries=1, initial_delay=1)
     obj = Flaky(_status_error(502), _status_error(502), policy=policy)
     with pytest.raises(httpx2.HTTPStatusError):
         obj.get()
@@ -122,7 +122,7 @@ def test_gives_up_and_reraises_original(sleep):
 
 @patch("time.sleep")
 def test_non_transient_not_retried(sleep):
-    obj = Flaky(_status_error(500), policy=RetryPolicy(max_retries=3))
+    obj = Flaky(_status_error(500), policy=RetryPolicy(jitter=0, max_retries=3))
     with pytest.raises(httpx2.HTTPStatusError):
         obj.get()
     assert obj.calls == 1
@@ -131,7 +131,7 @@ def test_non_transient_not_retried(sleep):
 
 @patch("time.sleep")
 def test_retry_after_header_is_honored(sleep):
-    policy = RetryPolicy(max_retries=1, initial_delay=1, factor=2)
+    policy = RetryPolicy(jitter=0, max_retries=1, initial_delay=1, factor=2)
     obj = Flaky(_status_error(429, {"Retry-After": "7"}), policy=policy)
     obj.get()
     assert sleep.call_args[0][0] == 7
@@ -139,7 +139,7 @@ def test_retry_after_header_is_honored(sleep):
 
 @patch("time.sleep")
 def test_retry_after_is_capped_by_max_wait(sleep):
-    policy = RetryPolicy(max_retries=1, initial_delay=1, max_wait=5)
+    policy = RetryPolicy(jitter=0, max_retries=1, initial_delay=1, max_wait=5)
     obj = Flaky(_status_error(429, {"Retry-After": "600"}), policy=policy)
     obj.get()
     assert sleep.call_args[0][0] == 5
@@ -149,6 +149,7 @@ def test_retry_after_is_capped_by_max_wait(sleep):
 def test_policy_is_read_at_call_time_from_env(sleep, monkeypatch):
     obj = Flaky(_status_error(502))  # no _retry_policy attribute -> from_env()
     monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "0")
     monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "2")
     assert obj.get() == "ok"
     assert sleep.call_args[0][0] == 2
@@ -156,8 +157,8 @@ def test_policy_is_read_at_call_time_from_env(sleep, monkeypatch):
 
 @patch("time.sleep")
 def test_per_instance_policies_are_independent(sleep):
-    a = Flaky(_status_error(502), policy=RetryPolicy(max_retries=1, initial_delay=1))
-    b = Flaky(_status_error(502), policy=RetryPolicy(max_retries=0))
+    a = Flaky(_status_error(502), policy=RetryPolicy(jitter=0, max_retries=1, initial_delay=1))
+    b = Flaky(_status_error(502), policy=RetryPolicy(jitter=0, max_retries=0))
     assert a.get() == "ok"
     with pytest.raises(httpx2.HTTPStatusError):
         b.get()
@@ -165,7 +166,7 @@ def test_per_instance_policies_are_independent(sleep):
 
 @pytest.mark.asyncio
 async def test_async_retries_with_backoff():
-    policy = RetryPolicy(max_retries=2, initial_delay=0.001, factor=1)
+    policy = RetryPolicy(jitter=0, max_retries=2, initial_delay=0.001, factor=1)
     obj = Flaky(httpx2.ConnectError("x"), _status_error(503), policy=policy)
     assert await obj.aget() == "ok"
     assert obj.calls == 3
@@ -190,3 +191,73 @@ def test_from_env_parses_values(monkeypatch):
 def test_from_env_unlimited_max_wait(monkeypatch, value):
     monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", value)
     assert RetryPolicy.from_env().max_wait == float("inf")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES",
+        "FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY",
+        "FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR",
+        "FOLIOCLIENT_AUTH_ERROR_MAX_WAIT",
+        "SERVER_ERROR_RETRIES_MAX",
+        "SERVER_ERROR_RETRY_DELAY",
+        "SERVER_ERROR_RETRY_FACTOR",
+        "AUTH_ERROR_RETRIES_MAX",
+        "AUTH_ERROR_RETRY_DELAY",
+        "AUTH_ERROR_RETRY_FACTOR",
+    ],
+)
+def test_removed_env_vars_warn(monkeypatch, name):
+    monkeypatch.setenv(name, "3")
+    with pytest.warns(DeprecationWarning, match=name):
+        policy = RetryPolicy.from_env()
+    assert policy == RetryPolicy()  # and they really are ignored
+
+
+def test_current_env_vars_do_not_warn(monkeypatch):
+    import warnings
+
+    monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "2")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        RetryPolicy.from_env()
+
+
+def test_defaults():
+    policy = RetryPolicy()
+    assert policy == RetryPolicy(
+        max_retries=0, initial_delay=5.0, factor=3.0, max_wait=300.0, jitter=0.25
+    )
+    assert RetryPolicy.from_env() == policy
+
+
+@patch("time.sleep")
+def test_jitter_lengthens_each_wait_within_bounds(sleep):
+    policy = RetryPolicy(max_retries=3, initial_delay=10, factor=3, jitter=0.5)
+    obj = Flaky(_status_error(502), _status_error(502), _status_error(502), policy=policy)
+    obj.get()
+    waits = [c.args[0] for c in sleep.call_args_list]
+    for wait, base in zip(waits, [10, 30, 90], strict=True):
+        assert base <= wait <= base * 1.5
+
+
+@patch("time.sleep")
+def test_jitter_never_exceeds_max_wait(sleep):
+    policy = RetryPolicy(max_retries=2, initial_delay=10, factor=3, max_wait=12, jitter=1.0)
+    obj = Flaky(_status_error(502), _status_error(502), policy=policy)
+    obj.get()
+    assert all(c.args[0] <= 12 for c in sleep.call_args_list)
+
+
+@patch("time.sleep")
+def test_default_cap_limits_a_huge_retry_after(sleep):
+    policy = RetryPolicy(max_retries=1)
+    obj = Flaky(_status_error(429, {"Retry-After": "3600"}), policy=policy)
+    obj.get()
+    assert sleep.call_args[0][0] == 300
+
+
+def test_from_env_jitter(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "0")
+    assert RetryPolicy.from_env().jitter == 0
