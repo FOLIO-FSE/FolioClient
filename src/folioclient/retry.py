@@ -16,7 +16,9 @@ import inspect
 import logging
 import math
 import os
+import random
 import time
+import warnings
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from functools import wraps
@@ -57,6 +59,41 @@ _TRANSIENT_ERRORS = (
 )
 _UNLIMITED = {"unlimited", "inf", "none"}
 
+# Environment variables read by folioclient 1.x that 2.0 no longer honors.
+_REMOVED_ENV_VARS = (
+    # Auth-error retries: 401/403 handling now lives entirely in FolioAuth.
+    "FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES",
+    "FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY",
+    "FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR",
+    "FOLIOCLIENT_AUTH_ERROR_MAX_WAIT",
+    # Legacy un-prefixed names.
+    "SERVER_ERROR_RETRIES_MAX",
+    "SERVER_ERROR_RETRY_DELAY",
+    "SERVER_ERROR_RETRY_FACTOR",
+    "AUTH_ERROR_RETRIES_MAX",
+    "AUTH_ERROR_RETRY_DELAY",
+    "AUTH_ERROR_RETRY_FACTOR",
+)
+
+
+def _warn_removed_env_vars() -> None:
+    """Warn about retry environment variables that are set but no longer have any effect."""
+    for name in _REMOVED_ENV_VARS:
+        if name not in os.environ:
+            continue
+        if name.startswith("FOLIOCLIENT_") and "AUTH_ERROR" in name:
+            advice = (
+                "Auth (401/403) retries are handled by FolioAuth and are no longer "
+                "configurable."
+            )
+        else:
+            advice = "Use the FOLIOCLIENT_-prefixed server error variables or RetryPolicy."
+        warnings.warn(
+            f"The {name} environment variable is no longer used as of folioclient 2.0. {advice}",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+
 
 def is_transient(exc: BaseException) -> bool:
     """Return True if ``exc`` is a failure worth retrying with backoff."""
@@ -89,36 +126,52 @@ class RetryPolicy:
         max_retries: Retries after the first attempt. 0 disables retrying.
         initial_delay: Seconds to wait before the first retry.
         factor: Multiplier applied to the delay on each further retry.
-        max_wait: Upper bound in seconds for a single wait (``inf`` for none).
+        max_wait: Upper bound in seconds for a single wait, including a server's
+            ``Retry-After`` (``inf`` for none).
+        jitter: Each wait is lengthened by a random 0 to ``jitter`` fraction of itself, so
+            clients that fail together do not retry together. 0 disables it.
     """
 
     max_retries: int = 0
-    initial_delay: float = 10.0
+    initial_delay: float = 5.0
     factor: float = 3.0
-    max_wait: float = math.inf
+    max_wait: float = 300.0
+    jitter: float = 0.25
 
     @classmethod
     def from_env(cls) -> "RetryPolicy":
-        """Build a policy from the ``FOLIOCLIENT_*_SERVER_ERROR_*`` environment variables."""
+        """Build a policy from the ``FOLIOCLIENT_*_SERVER_ERROR_*`` environment variables.
+
+        Emits a DeprecationWarning for each retry variable from 1.x that is set but ignored.
+        """
+        _warn_removed_env_vars()
         raw_max = os.environ.get("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT")
-        if raw_max is None or raw_max.lower() in _UNLIMITED:
+        if raw_max is None:
+            max_wait = cls.max_wait
+        elif raw_max.lower() in _UNLIMITED:
             max_wait = math.inf
         else:
             max_wait = float(raw_max)
         return cls(
             max_retries=int(os.environ.get("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES") or 0),
-            initial_delay=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY") or 10.0),
-            factor=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR") or 3.0),
+            initial_delay=float(
+                os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY") or cls.initial_delay
+            ),
+            factor=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR") or cls.factor),
             max_wait=max_wait,
+            jitter=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER") or cls.jitter),
         )
 
     def _wait(self, state: RetryCallState) -> float:
-        backoff = wait_exponential(
+        delay = wait_exponential(
             multiplier=self.initial_delay, exp_base=self.factor, max=self.max_wait
         )(state)
+        delay *= 1 + random.uniform(0, self.jitter)  # noqa: S311 - jitter, not security
         exc = state.outcome.exception() if state.outcome else None
         requested = _retry_after(exc)
-        return backoff if requested is None else min(max(backoff, requested), self.max_wait)
+        if requested is not None:
+            delay = max(delay, requested)
+        return min(delay, self.max_wait)
 
     def _kwargs(self) -> dict[str, Any]:
         return {
