@@ -27,6 +27,7 @@ from folioclient.exceptions import (
     FolioResourceNotFoundError,
     FolioClientClosed,
     FolioBadGatewayError,
+    FolioServiceUnavailableError,
 )
 
 
@@ -816,6 +817,187 @@ class TestRetryHandlers:
             pytest.skip("needs at least 3 users to paginate")
         assert injector.injected == 2
         assert len({i["id"] for i in got}) == 3
+
+
+class RecordSet:
+    """Reference data plus a minimal instance/holdings/item created for one test."""
+
+    def __init__(self, server_config):
+        self.server_config = server_config
+        self.tag = f"folioclient-it-{uuid4().hex[:8]}"
+        self.created = []  # (path, id) in creation order; deleted in reverse
+        self.client = None
+
+    def create(self, path, body):
+        """POST a record with a plain, no-retry client and register it for cleanup."""
+        body = {"id": str(uuid4()), **body}
+        self.client.folio_post(path, body)
+        self.track(path, body["id"])
+        return body["id"]
+
+    def track(self, path, record_id):
+        self.created.append((path, record_id))
+
+    def forget(self, path, record_id):
+        """Stop tracking a record the test deleted itself."""
+        self.created.remove((path, record_id))
+
+    def fetch(self, path, key=None, **params):
+        """GET with a fresh plain client, so assertions never go through the client under test."""
+        with FolioClient(**self.server_config) as reader:
+            return reader.folio_get(path, key, query_params=params or None)
+
+    def count_named(self, path, key, name):
+        return len(self.fetch(path, key, query=f'name=="{name}"', limit=10))
+
+    def cleanup(self):
+        """Delete everything created, newest first. Try every record even if one fails."""
+        failures = []
+        for path, record_id in reversed(self.created):
+            try:
+                self.client.folio_delete(f"{path}/{record_id}")
+            except FolioResourceNotFoundError:
+                pass  # the test already removed it
+            except Exception as e:  # keep going so one failure does not leak the rest
+                failures.append(f"{path}/{record_id}: {type(e).__name__}: {e}")
+        if failures:
+            pytest.fail("Could not clean up test records:\n" + "\n".join(failures))
+
+
+@pytest.fixture
+def record_set(server_config):
+    """Create reference data and a minimal instance, holdings record and item; always clean up.
+
+    Skips if the account may not write inventory. Uses an existing location, since creating
+    one needs a whole institution/campus/library/service point chain.
+    """
+    rs = RecordSet(server_config)
+    with FolioClient(**server_config) as client:
+        rs.client = client
+        try:
+            locations = client.folio_get("/locations", "locations", query_params={"limit": 1})
+            if not locations:
+                pytest.skip("No existing location to attach holdings to")
+            instance_type = rs.create(
+                "/instance-types", {"name": rs.tag, "code": rs.tag[-8:], "source": "local"}
+            )
+            holdings_source = rs.create("/holdings-sources", {"name": rs.tag, "source": "local"})
+            material_type = rs.create("/material-types", {"name": rs.tag, "source": "local"})
+            loan_type = rs.create("/loan-types", {"name": rs.tag})
+            rs.instance_id = rs.create(
+                "/instance-storage/instances",
+                {"source": "FOLIO", "title": rs.tag, "instanceTypeId": instance_type},
+            )
+            rs.holdings_id = rs.create(
+                "/holdings-storage/holdings",
+                {
+                    "instanceId": rs.instance_id,
+                    "permanentLocationId": locations[0]["id"],
+                    "sourceId": holdings_source,
+                },
+            )
+            rs.item_id = rs.create(
+                "/item-storage/items",
+                {
+                    "holdingsRecordId": rs.holdings_id,
+                    "materialTypeId": material_type,
+                    "permanentLoanTypeId": loan_type,
+                    "status": {"name": "Available"},
+                },
+            )
+            yield rs
+        except FolioPermissionError:
+            pytest.skip("Account may not create inventory records on this server")
+        finally:
+            rs.cleanup()
+
+
+class TestWriteRetries:
+    """Opt-in retries (idempotent=True) for writes, against real inventory records.
+
+    Each test gets a real reference-data/instance/holdings/item set (see ``record_set``) and
+    then fails a write transiently via the fault injector. The injected failure replaces the
+    request, so FOLIO never sees it: a retried write must land exactly once.
+    """
+
+    def _client(self, server_config):
+        return FolioClient(**server_config, retry_policy=FAST_RETRY)
+
+    def test_record_set_is_consistent(self, record_set):
+        item = record_set.fetch(f"/item-storage/items/{record_set.item_id}")
+        assert item["holdingsRecordId"] == record_set.holdings_id
+        holdings = record_set.fetch(f"/holdings-storage/holdings/{record_set.holdings_id}")
+        assert holdings["instanceId"] == record_set.instance_id
+
+    def test_idempotent_post_is_retried_and_creates_one_record(
+        self, server_config, record_set, inject
+    ):
+        name = f"{record_set.tag}-post"
+        new_id = str(uuid4())
+        client = self._client(server_config)
+        injector = inject(_status(502), times=2, path_contains="/loan-types")
+        with client:
+            client.folio_post("/loan-types", {"id": new_id, "name": name}, idempotent=True)
+        record_set.track("/loan-types", new_id)
+        assert injector.injected == 2
+        assert record_set.count_named("/loan-types", "loantypes", name) == 1
+
+    def test_post_without_idempotent_is_not_retried(self, server_config, record_set, inject):
+        name = f"{record_set.tag}-nopost"
+        client = self._client(server_config)
+        injector = inject(_status(502), times=1, path_contains="/loan-types")
+        with client:
+            with pytest.raises(FolioBadGatewayError):
+                client.folio_post("/loan-types", {"id": str(uuid4()), "name": name})
+        assert injector.injected == 1
+        assert record_set.count_named("/loan-types", "loantypes", name) == 0
+
+    def test_idempotent_put_updates_the_instance(self, server_config, record_set, inject):
+        path = f"/instance-storage/instances/{record_set.instance_id}"
+        instance = record_set.fetch(path)
+        instance["title"] = f"{record_set.tag}-updated"
+        client = self._client(server_config)
+        injector = inject(_status(503), times=2, path_contains=path)
+        with client:
+            client.folio_put(path, instance, idempotent=True)
+        assert injector.injected == 2
+        assert record_set.fetch(path)["title"] == f"{record_set.tag}-updated"
+
+    def test_put_without_idempotent_is_not_retried(self, server_config, record_set, inject):
+        path = f"/holdings-storage/holdings/{record_set.holdings_id}"
+        holdings = record_set.fetch(path)
+        holdings["copyNumber"] = "changed"
+        client = self._client(server_config)
+        injector = inject(_status(503), times=1, path_contains=path)
+        with client:
+            with pytest.raises(FolioServiceUnavailableError):
+                client.folio_put(path, holdings)
+        assert injector.injected == 1
+        assert "copyNumber" not in record_set.fetch(path)
+
+    @pytest.mark.asyncio
+    async def test_async_idempotent_put_updates_the_item(self, server_config, record_set, inject):
+        path = f"/item-storage/items/{record_set.item_id}"
+        item = record_set.fetch(path)
+        item["itemLevelCallNumber"] = f"{record_set.tag}-cn"
+        client = self._client(server_config)
+        injector = inject(_status(504), times=1, path_contains=path)
+        async with client:
+            await client.folio_put_async(path, item, idempotent=True)
+        assert injector.injected == 1
+        assert record_set.fetch(path)["itemLevelCallNumber"] == f"{record_set.tag}-cn"
+
+    def test_idempotent_delete_is_retried(self, server_config, record_set, inject):
+        loan_type_id = record_set.create("/loan-types", {"name": f"{record_set.tag}-delete"})
+        path = f"/loan-types/{loan_type_id}"
+        client = self._client(server_config)
+        injector = inject(_status(502), times=2, path_contains=path)
+        with client:
+            client.folio_delete(path, idempotent=True)
+        assert injector.injected == 2
+        record_set.forget("/loan-types", loan_type_id)
+        with pytest.raises(FolioResourceNotFoundError):
+            record_set.fetch(path)
 
 
 class TestPerformanceAndLimits:
