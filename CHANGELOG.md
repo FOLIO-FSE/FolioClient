@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## v1.1.3
 
 ### Fixed
 - Deleting a record that no longer exists (404) now returns `None` as the `folio_delete` docs always said. The 404 was already meant to be logged and not raised, but a plain-text 404 body, which FOLIO sends, raised a raw `JSONDecodeError`. A delete reply with no JSON body now returns `None`; a JSON body is still returned.
