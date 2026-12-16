@@ -1451,16 +1451,21 @@ class FolioClient:
     def handle_delete_response(response, path: str) -> Any:
         """Handle delete response with proper error handling and logging.
 
+        A 404 means the record is already gone, so it is logged and not raised; this keeps
+        a repeated delete from failing. Whatever the server sent back is returned if it is
+        JSON, otherwise None.
+
         Args:
             response: The HTTP response object from the delete request.
             path (str): The API path that was accessed for logging purposes.
 
         Returns:
-            Any: The response data if successful, None for 204 status.
+            Any: The decoded JSON body if there is one, otherwise None (for example for a
+                204 or a plain-text 404).
 
         Raises:
-            httpx.HTTPStatusError: For HTTP status errors (will be converted to FOLIO
-                exceptions by the calling method's @folio_errors decorator).
+            httpx.HTTPStatusError: For HTTP status errors other than 404 (will be converted
+                to FOLIO exceptions by the calling method's @folio_errors decorator).
         """
         try:
             response.raise_for_status()
@@ -1469,20 +1474,9 @@ class FolioClient:
                 logger.warning(f"Resource not found: {path}")
             else:
                 raise
-
-        try:
-            if _HAS_ORJSON:
-                return orjson.loads(response.content)
-            else:
-                return response.json()
-        except JSON_DECODE_ERRORS:  # Catch both JSONDecodeError types
-            # If the response is successful + empty, return None
-            if response.status_code == 204:
-                logger.info(f"Resource deleted: {path} ({response.status_code})")
-                return None
-            else:
-                logger.error(f"Failed to decode JSON response: {response.text}")
-                raise
+        else:
+            logger.info(f"Resource deleted: {path} ({response.status_code})")
+        return FolioClient.handle_json_response(response)
 
     def folio_get_all(
         self,
@@ -2142,12 +2136,12 @@ class FolioClient:
 
         Returns:
             dict: The response from FOLIO.
-            None: If the response is empty.
+            None: If the response has no JSON body, including when the record was already
+                deleted (a 404 is logged as a warning and not raised).
 
         Raises:
             FolioAuthenticationError: For 401 authentication failures.
             FolioPermissionError: For 403 permission denied errors.
-            FolioResourceNotFoundError: For 404 not found errors (logged but not re-raised).
             FolioInternalServerError: For 500 internal server errors.
             FolioBadGatewayError: For 502 bad gateway errors.
             FolioServiceUnavailableError: For 503 service unavailable errors.
@@ -2184,12 +2178,12 @@ class FolioClient:
 
         Returns:
             dict: The response from FOLIO.
-            None: If the response is empty.
+            None: If the response has no JSON body, including when the record was already
+                deleted (a 404 is logged as a warning and not raised).
 
         Raises:
             FolioAuthenticationError: For 401 authentication failures.
             FolioPermissionError: For 403 permission denied errors.
-            FolioResourceNotFoundError: For 404 not found errors (logged but not re-raised).
             FolioInternalServerError: For 500 internal server errors.
             FolioBadGatewayError: For 502 bad gateway errors.
             FolioServiceUnavailableError: For 503 service unavailable errors.
