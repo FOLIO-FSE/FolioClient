@@ -230,6 +230,29 @@ def _policy_for(owner: object) -> RetryPolicy:
     return policy if isinstance(policy, RetryPolicy) else RetryPolicy.from_env()
 
 
+def _with_retries(func: Callable, enabled: Callable[[dict[str, Any]], bool]) -> Callable:
+    """Wrap ``func`` so it is retried per ``self._retry_policy`` when ``enabled(kwargs)``."""
+    if inspect.iscoroutinefunction(func):
+
+        @wraps(func)
+        async def async_wrapper(self, *args, **kwargs):
+            if not enabled(kwargs):
+                return await func(self, *args, **kwargs)
+            retrying = AsyncRetrying(**_policy_for(self)._kwargs())
+            return await retrying(func, self, *args, **kwargs)
+
+        return async_wrapper
+
+    @wraps(func)
+    def wrapper(self, *args, **kwargs):
+        if not enabled(kwargs):
+            return func(self, *args, **kwargs)
+        retrying = Retrying(**_policy_for(self)._kwargs())
+        return retrying(func, self, *args, **kwargs)
+
+    return wrapper
+
+
 @overload
 def retry_transient(func: Callable[P, T]) -> Callable[P, T]: ...  # pragma: no cover
 
@@ -248,18 +271,24 @@ def retry_transient(func: Callable) -> Callable:
     when set after import. Without a ``_retry_policy`` attribute, ``RetryPolicy.from_env()``
     is used.
     """
-    if inspect.iscoroutinefunction(func):
+    return _with_retries(func, lambda kwargs: True)
 
-        @wraps(func)
-        async def async_wrapper(self, *args, **kwargs):
-            retrying = AsyncRetrying(**_policy_for(self)._kwargs())
-            return await retrying(func, self, *args, **kwargs)
 
-        return async_wrapper
+@overload
+def retry_if_idempotent(func: Callable[P, T]) -> Callable[P, T]: ...  # pragma: no cover
 
-    @wraps(func)
-    def wrapper(self, *args, **kwargs):
-        retrying = Retrying(**_policy_for(self)._kwargs())
-        return retrying(func, self, *args, **kwargs)
 
-    return wrapper
+@overload
+def retry_if_idempotent(
+    func: Callable[P, Awaitable[T]],
+) -> Callable[P, Awaitable[T]]: ...  # pragma: no cover
+
+
+def retry_if_idempotent(func: Callable) -> Callable:
+    """Like :func:`retry_transient`, but only for calls passed ``idempotent=True``.
+
+    For methods that change state (POST, PUT, DELETE), where repeating a request that
+    may already have been processed is not always safe. The caller opts in per call; the
+    wrapped method must accept an ``idempotent`` keyword.
+    """
+    return _with_retries(func, lambda kwargs: bool(kwargs.get("idempotent")))

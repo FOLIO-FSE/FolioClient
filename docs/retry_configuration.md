@@ -44,7 +44,7 @@ Backoff retries apply to `folio_get`, `folio_get_async`, `login` and `async_logi
 - **Remote protocol errors**
 - **HTTP 429** (too many requests), 502 (bad gateway), 503 (service unavailable) and 504 (gateway timeout)
 
-Other errors, such as 400, 401, 404 and 500, are raised immediately unless you change the status codes (see `status_codes` below). Writes (`folio_post`, `folio_put`, `folio_delete`) do not get backoff retries, because repeating them is not always safe.
+Other errors, such as 400, 401, 404 and 500, are raised immediately unless you change the status codes (see `status_codes` below). Writes (`folio_post`, `folio_put`, `folio_delete` and their async versions) do not get backoff retries unless you opt in per call with `idempotent=True` (see [Retrying writes](#retrying-writes)), because repeating them is not always safe.
 
 When retries are exhausted, the original FOLIO exception is raised (for example `FolioBadGatewayError`).
 
@@ -197,6 +197,18 @@ For request-level detail (URLs and status codes), enable logging for `httpx2`.
 4. **Consider downstream impact**: more retries means more load on a FOLIO system that may already be struggling.
 5. **Remember timeouts multiply**: a call with a 60 second read timeout and `max_retries=3` can take several minutes to fail.
 
+## Retrying writes
+
+POST, PUT and DELETE are not retried by default: a timeout or 502/504 can mean FOLIO already processed the request, so repeating it may create a duplicate or fail on the second attempt (a DELETE, for example, can return 404 after the first one succeeded). If you know a particular call is safe to repeat, say so with `idempotent=True`:
+
+```python
+client.folio_put(f"/users/{user_id}", payload, idempotent=True)
+client.folio_delete(f"/users/{user_id}", idempotent=True)
+await client.folio_post_async("/users", payload, idempotent=True)  # only if your request is safe to repeat
+```
+
+The call is then retried with the client's `RetryPolicy`, exactly like `folio_get`, including `status_codes`. If `max_retries` is 0 (the default) the flag has no effect. The stale-connection replay (one immediate retry on `RemoteProtocolError`) already applies to all methods and does not need the flag.
+
 ## Custom Methods with Retry Protection
 
 If you subclass `FolioClient` and add methods that call FOLIO directly (for example a PATCH endpoint, or when you want more control over the request), you can reuse the same decorators that protect the built-in methods.
@@ -220,6 +232,7 @@ class MyFolioClient(FolioClient):
 ```
 
 - `@retry_transient` (from `folioclient.retry`) retries transient failures using the instance's `retry_policy`. It works on sync and async methods. Only use it on idempotent operations.
+- `@retry_if_idempotent` (same module) does the same, but only for calls passed `idempotent=True`; the method must accept an `idempotent` keyword. This is what `folio_post`, `folio_put` and `folio_delete` use.
 - `@folio_errors` translates `httpx2` exceptions into FOLIO exceptions. Put `@retry_transient` above it; retries recognize both forms.
 - `@handle_remote_protocol_error` provides stale-connection recovery.
 - `@use_client_session` provides the instance-level `httpx2.Client` or `AsyncClient`, creating a temporary one if needed.
@@ -236,7 +249,7 @@ class MyFolioClient(FolioClient):
 - Retries are off by default. Set `max_retries` (or `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES`) above 0.
 - Set environment variables *before* creating the client; they are read once.
 - Confirm the error is one that is retried (see [What Is Retried](#what-is-retried)). A 500, for example, is not.
-- Only `folio_get`, `folio_get_async` and login are retried. Writes are not.
+- Only `folio_get`, `folio_get_async` and login are retried automatically. Writes are retried only when called with `idempotent=True`.
 
 **Retries taking too long**
 - Lower `max_wait`, `factor` or `max_retries`.

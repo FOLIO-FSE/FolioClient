@@ -24,7 +24,7 @@ from folioclient.decorators import (
     use_client_session_with_generator,
 )
 from folioclient.exceptions import FolioClientClosed, folio_errors
-from folioclient.retry import RetryPolicy, retry_transient
+from folioclient.retry import RetryPolicy, retry_if_idempotent, retry_transient
 
 if TYPE_CHECKING:  # pragma: no cover
     import ssl
@@ -1959,6 +1959,7 @@ class FolioClient:
         req.raise_for_status()
         return self.extract_response_data(req, key)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -1967,6 +1968,8 @@ class FolioClient:
         path,
         payload,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Convenience method to update data in FOLIO.
@@ -1975,6 +1978,9 @@ class FolioClient:
             path (str): FOLIO API endpoint path.
             payload (dict or str): The data to update as JSON dict or JSON string.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 
@@ -2007,6 +2013,7 @@ class FolioClient:
         req.raise_for_status()
         return self.handle_json_response(req)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -2015,6 +2022,8 @@ class FolioClient:
         path,
         payload,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Asynchronous convenience method to update data in FOLIO.
@@ -2023,6 +2032,9 @@ class FolioClient:
             path (str): FOLIO API endpoint path.
             payload (dict or str): The data to update as JSON dict or JSON string.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 
@@ -2043,6 +2055,7 @@ class FolioClient:
         req.raise_for_status()
         return self.handle_json_response(req)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -2051,6 +2064,8 @@ class FolioClient:
         path,
         payload,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Convenience method to post data to FOLIO.
@@ -2059,6 +2074,9 @@ class FolioClient:
             path (str): FOLIO API endpoint path.
             payload (dict or str): The data to post as JSON dict or JSON string.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 
@@ -2091,6 +2109,7 @@ class FolioClient:
         req.raise_for_status()
         return self.handle_json_response(req)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -2099,6 +2118,8 @@ class FolioClient:
         path,
         payload,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Asynchronous convenience method to post data to FOLIO.
@@ -2107,6 +2128,9 @@ class FolioClient:
             path (str): FOLIO API endpoint path.
             payload (dict or str): The data to post as JSON dict or JSON string.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 
@@ -2127,6 +2151,7 @@ class FolioClient:
         req.raise_for_status()
         return self.handle_json_response(req)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -2134,6 +2159,8 @@ class FolioClient:
         self,
         path,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Convenience method to delete data in FOLIO.
@@ -2141,6 +2168,9 @@ class FolioClient:
         Args:
             path (str): FOLIO API endpoint path.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 
@@ -2168,6 +2198,7 @@ class FolioClient:
         logger.debug(UNUSED_KWARGS_DEBUG_MSG, kwargs)
         return self.handle_delete_response(req, path)
 
+    @retry_if_idempotent
     @folio_errors
     @handle_remote_protocol_error
     @use_client_session
@@ -2175,6 +2206,8 @@ class FolioClient:
         self,
         path,
         query_params: Optional[Dict[str, Any]] = None,
+        *,
+        idempotent: bool = False,
         **kwargs,
     ) -> Dict[str, Any] | None:
         """Asynchronous convenience method to delete data in FOLIO
@@ -2182,6 +2215,9 @@ class FolioClient:
         Args:
             path (str): FOLIO API endpoint path.
             query_params (dict, optional): Additional query parameters. Defaults to None.
+            idempotent (bool): Set True if repeating this request is safe. It is then
+                retried on transient failures according to the client's RetryPolicy
+                (nothing is retried when max_retries is 0). Defaults to False.
             **kwargs: The special key `headers` (dict) is applied as extra HTTP
                 headers on the request.
 

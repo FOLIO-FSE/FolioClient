@@ -298,3 +298,77 @@ def test_status_codes_apply_through_a_real_client(sleep, make_client):
     assert make_client(script, wide).folio_get("/thing") == {"ok": 1}
     assert script.thing_calls == 2
 
+
+# --- idempotent=True opts a write into the client's RetryPolicy ---
+
+_WRITES = [
+    pytest.param(lambda c, **kw: c.folio_post("/thing", {"a": 1}, **kw), id="post"),
+    pytest.param(lambda c, **kw: c.folio_put("/thing", {"a": 1}, **kw), id="put"),
+    pytest.param(lambda c, **kw: c.folio_delete("/thing", **kw), id="delete"),
+]
+_ASYNC_WRITES = [
+    pytest.param(lambda c, **kw: c.folio_post_async("/thing", {"a": 1}, **kw), id="post"),
+    pytest.param(lambda c, **kw: c.folio_put_async("/thing", {"a": 1}, **kw), id="put"),
+    pytest.param(lambda c, **kw: c.folio_delete_async("/thing", **kw), id="delete"),
+]
+_WRITE_POLICY = RetryPolicy(jitter=0, max_retries=2, initial_delay=1)
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_writes_are_not_retried_by_default(sleep, make_client, write):
+    script = Script(_resp(503), _resp(503))
+    with pytest.raises(httpx2.HTTPStatusError):
+        write(make_client(script, _WRITE_POLICY))
+    assert script.thing_calls == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_idempotent_writes_are_retried(sleep, make_client, write):
+    script = Script(_resp(503), httpx2.ConnectError("refused"))
+    write(make_client(script, _WRITE_POLICY), idempotent=True)
+    assert script.thing_calls == 3
+    assert [c.args[0] for c in sleep.call_args_list] == [1, 3]
+
+
+@pytest.mark.parametrize("write", _WRITES)
+@patch("time.sleep")
+def test_idempotent_write_gives_up_after_max_retries(sleep, make_client, write):
+    script = Script(_resp(503), _resp(503), _resp(503))
+    with pytest.raises(httpx2.HTTPStatusError):
+        write(make_client(script, _WRITE_POLICY), idempotent=True)
+    assert script.thing_calls == 3
+
+
+@patch("time.sleep")
+def test_idempotent_write_with_default_policy_does_not_retry(sleep, make_client):
+    script = Script(_resp(503))
+    with pytest.raises(httpx2.HTTPStatusError):
+        make_client(script).folio_post("/thing", {"a": 1}, idempotent=True)
+    assert script.thing_calls == 1
+
+
+@patch("time.sleep")
+def test_idempotent_write_does_not_retry_500(sleep, make_client):
+    script = Script(_resp(500))
+    with pytest.raises(FolioInternalServerError):
+        make_client(script, _WRITE_POLICY).folio_put("/thing", {"a": 1}, idempotent=True)
+    assert script.thing_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", _ASYNC_WRITES)
+async def test_async_writes_default_and_idempotent(make_client, write):
+    policy = RetryPolicy(jitter=0, max_retries=2, initial_delay=0.001)
+
+    script = Script(_resp(503))
+    with pytest.raises(httpx2.HTTPStatusError):
+        await write(make_client(script, policy))
+    assert script.thing_calls == 1
+
+    script = Script(_resp(503), httpx2.ConnectError("refused"))
+    await write(make_client(script, policy), idempotent=True)
+    assert script.thing_calls == 3
+
