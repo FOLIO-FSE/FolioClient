@@ -61,11 +61,11 @@ import os
 from folioclient import FolioClient
 
 fc = FolioClient(
-    "https://folio-snapshot-okapi.dev.folio.org", 
-    "diku", 
-    "diku_admin", 
-    os.environ.get("FOLIO_PASSWORD")
-) # Best Practice: use an environment variable to store your passwords
+    "https://folio-snapshot-okapi.dev.folio.org",
+    "diku",
+    "diku_admin",
+    os.environ.get("FOLIO_PASSWORD"),
+)  # Best Practice: use an environment variable to store your passwords
 ```
 
 ### Query an endpoint in FOLIO
@@ -74,17 +74,16 @@ from folioclient import FolioAuthenticationError, FolioResourceNotFoundError
 
 try:
     # Basic query, limit=100
-    instances = fc.folio_get("/instance-storage/instances", key="instances", query_params={"limit": 100})
+    instances = fc.folio_get(
+        "/instance-storage/instances", key="instances", query_params={"limit": 100}
+    )
 
     # mod-search query for all instances without holdings records, expand all sub-objects
     instance_search = fc.folio_get(
         "/search/instances",
-        key="instances", 
-        query='cql.allRecords=1 not holdingsId=""', 
-        query_params={
-            "expandAll": True,
-            "limit": 100
-        }
+        key="instances",
+        query='cql.allRecords=1 not holdingsId=""',
+        query_params={"expandAll": True, "limit": 100},
     )
 except FolioAuthenticationError:
     print("🔐 Authentication failed - check your credentials")
@@ -98,31 +97,35 @@ except FolioResourceNotFoundError:
 import asyncio
 from folioclient import FolioClient
 
+
 async def main():
     async with FolioClient(
         "https://folio-snapshot-okapi.dev.folio.org",
         "diku",
         "diku_admin",
-        os.environ.get("FOLIO_PASSWORD")
+        os.environ.get("FOLIO_PASSWORD"),
     ) as fc:
         # Async queries for better performance
         instances = await fc.folio_get_async(
-            "/instance-storage/instances", 
-            key="instances", 
-            query_params={"limit": 100}
+            "/instance-storage/instances", key="instances", query_params={"limit": 100}
         )
-        
+
         # Process multiple requests concurrently
         tasks = [
-            fc.folio_get_async("/instance-storage/instances", query_params={"offset": i*100, "limit": 100})
+            fc.folio_get_async(
+                "/instance-storage/instances", query_params={"offset": i * 100, "limit": 100}
+            )
             for i in range(10)
         ]
         results = await asyncio.gather(*tasks)
-        
+
         # Async bulk operations
-        async for instance in fc.folio_get_all_async("/instance-storage/instances", key="instances"):
+        async for instance in fc.folio_get_all_async(
+            "/instance-storage/instances", key="instances"
+        ):
             # Process each instance as it's fetched
             print(f"Processing instance: {instance['title']}")
+
 
 # Run the async function
 asyncio.run(main())
@@ -132,10 +135,7 @@ asyncio.run(main())
 ```Python
 # Get all instances. When performing this operation, you should sort results by id to avoid random reordering of results
 get_all_instances = fc.folio_get_all(
-    "/instance-storage/instances", 
-    key="instances", 
-    limit=1000, 
-    query="cql.allRecords=1 sortBy id"
+    "/instance-storage/instances", key="instances", limit=1000, query="cql.allRecords=1 sortBy id"
 )
 
 """
@@ -157,7 +157,9 @@ post_response = fc.folio_post("/users", payload=new_user)
 delete_response = fc.folio_delete(f"/users/{user_id}")
 
 # 🆕 Asynchronous operations (New in v1.0.0)
-put_response = await fc.folio_put_async(f"/instance-storage/instances/{instance['id']}", payload=instance)
+put_response = await fc.folio_put_async(
+    f"/instance-storage/instances/{instance['id']}", payload=instance
+)
 post_response = await fc.folio_post_async("/users", payload=new_user)
 delete_response = await fc.folio_delete_async(f"/users/{user_id}")
 
@@ -175,16 +177,12 @@ Every `folio_get`, `folio_put`, `folio_post`, and `folio_delete` method (and the
 ```Python
 # mod-custom-fields requires an x-okapi-module-id header to scope custom fields
 custom_fields = fc.folio_get(
-    "/custom-fields",
-    key="customFields",
-    headers={"x-okapi-module-id": "mod-users-3.14.2"}
+    "/custom-fields", key="customFields", headers={"x-okapi-module-id": "mod-users-3.14.2"}
 )
 
 # Also supported on write operations and their async/paginated counterparts
 await fc.folio_post_async(
-    "/custom-fields",
-    payload=new_custom_field,
-    headers={"x-okapi-module-id": "mod-users-3.14.2"}
+    "/custom-fields", payload=new_custom_field, headers={"x-okapi-module-id": "mod-users-3.14.2"}
 )
 ```
 
@@ -213,15 +211,14 @@ with fc.get_folio_http_client() as client:
     response = client.get("/instance-storage/instances?limit=10")
     instances = response.json()
 
-# Asynchronous client  
+# Asynchronous client
 async with fc.get_folio_http_client_async() as client:
     response = await client.get("/instance-storage/instances?limit=10")
     instances = response.json()
-    
+
     # Perform multiple concurrent requests
     tasks = [
-        client.get(f"/instance-storage/instances/{instance_id}")
-        for instance_id in instance_ids
+        client.get(f"/instance-storage/instances/{instance_id}") for instance_id in instance_ids
     ]
     responses = await asyncio.gather(*tasks)
 ```
@@ -243,23 +240,23 @@ All FOLIO exceptions inherit from `FolioError` and preserve the original HTTPX e
 ```Python
 from folioclient import (
     # Base exceptions
-    FolioError, FolioClientClosed,
-    
-    # Connection errors  
-    FolioConnectionError, FolioSystemUnavailableError, FolioTimeoutError,
-    
+    FolioError,
+    FolioClientClosed,
+    # Connection errors
+    FolioConnectionError,
+    FolioSystemUnavailableError,
+    FolioTimeoutError,
     # 4xx Client errors
-    FolioAuthenticationError,     # 401 - Invalid credentials/expired tokens
-    FolioPermissionError,         # 403 - Insufficient permissions  
-    FolioResourceNotFoundError,   # 404 - Resource doesn't exist
-    FolioValidationError,         # 422 - Data validation failures
-    FolioDataConflictError,       # 409 - Optimistic locking, duplicates
-    
+    FolioAuthenticationError,  # 401 - Invalid credentials/expired tokens
+    FolioPermissionError,  # 403 - Insufficient permissions
+    FolioResourceNotFoundError,  # 404 - Resource doesn't exist
+    FolioValidationError,  # 422 - Data validation failures
+    FolioDataConflictError,  # 409 - Optimistic locking, duplicates
     # 5xx Server errors
-    FolioInternalServerError,     # 500 - Unexpected server errors
-    FolioBadGatewayError,         # 502 - Invalid module responses
-    FolioServiceUnavailableError, # 503 - Temporary unavailability  
-    FolioGatewayTimeoutError,     # 504 - Module response timeouts
+    FolioInternalServerError,  # 500 - Unexpected server errors
+    FolioBadGatewayError,  # 502 - Invalid module responses
+    FolioServiceUnavailableError,  # 503 - Temporary unavailability
+    FolioGatewayTimeoutError,  # 504 - Module response timeouts
 )
 ```
 
@@ -312,12 +309,14 @@ from folioclient.exceptions import folio_errors
 from folioclient import FolioAuthenticationError
 import httpx2
 
-@folio_errors  
+
+@folio_errors
 def custom_folio_request():
     # Any httpx2.HTTPStatusError will be converted to appropriate FOLIO exception
     response = httpx2.get("https://folio-instance.org/some-endpoint")
     response.raise_for_status()
     return response.json()
+
 
 # Usage
 try:
@@ -339,7 +338,8 @@ Configure the backoff with a `RetryPolicy`, per client:
 from folioclient import FolioClient, RetryPolicy
 
 folio = FolioClient(
-    ..., retry_policy=RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=120)
+    ...,
+    retry_policy=RetryPolicy(max_retries=3, initial_delay=5, factor=3, max_wait=300, jitter=0.25),
 )
 ```
 
@@ -347,9 +347,10 @@ or with environment variables (read when the client is created):
 
 ```bash
 FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=3   # (default: 0 - no retries)
-FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=10.0 # (default: 10 seconds initial delay)
-FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3.0 # (default: 3x exponential backoff)
-FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=unlimited # (default: no cap; a number of seconds, or "unlimited"/"inf"/"none")
+FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=5.0 # (default: 5 seconds initial delay)
+FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3.0 # (default: 3x exponential backoff: 5s, 15s, 45s, ...)
+FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=300 # (default: 300 seconds; also caps Retry-After. "unlimited"/"inf"/"none" for no cap)
+FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER=0.25 # (default: each wait is lengthened by up to 25% at random; 0 disables)
 ```
 
 ## Timeout Configuration
@@ -372,39 +373,37 @@ import httpx2
 
 # No timeout parameter - uses environment variables if set
 client = FolioClient(
-    "https://folio.example.com", "tenant", "user", "pass"
+    "https://folio.example.com",
+    "tenant",
+    "user",
+    "pass",
     # Will use FOLIOCLIENT_*_TIMEOUT environment variables
 )
 
 # Explicit timeout=None - ignores all environment variables
 client = FolioClient(
-    "https://folio.example.com", "tenant", "user", "pass",
-    timeout=None  # Forces httpx2 defaults, ignores environment
+    "https://folio.example.com",
+    "tenant",
+    "user",
+    "pass",
+    timeout=None,  # Forces httpx2 defaults, ignores environment
 )
 
 # Single timeout value
-client = FolioClient(
-    "https://folio.example.com", "tenant", "user", "pass",
-    timeout=60.0
-)
+client = FolioClient("https://folio.example.com", "tenant", "user", "pass", timeout=60.0)
 
 # Granular timeout dictionary
 client = FolioClient(
-    "https://folio.example.com", "tenant", "user", "pass", 
-    timeout={
-        "connect": 15.0,
-        "read": 180.0,
-        "write": 30.0,
-        "pool": 10.0
-    }
+    "https://folio.example.com",
+    "tenant",
+    "user",
+    "pass",
+    timeout={"connect": 15.0, "read": 180.0, "write": 30.0, "pool": 10.0},
 )
 
 # httpx2.Timeout object
 timeout_obj = httpx2.Timeout(connect=15.0, read=180.0, write=30.0, pool=10.0)
-client = FolioClient(
-    "https://folio.example.com", "tenant", "user", "pass",
-    timeout=timeout_obj
-)
+client = FolioClient("https://folio.example.com", "tenant", "user", "pass", timeout=timeout_obj)
 ```
 
 ## Custom HTTP Requests with FOLIO Headers
@@ -418,11 +417,11 @@ import asyncio
 # Synchronous with requests
 with requests.Session() as session:
     response = session.get(
-        fc.gateway_url + "/instance-storage/instances", 
-        headers=fc.okapi_headers
+        fc.gateway_url + "/instance-storage/instances", headers=fc.okapi_headers
     )
     response.raise_for_status()
     instances = response.json()
+
 
 # Asynchronous with aiohttp
 async def fetch_with_aiohttp():
@@ -431,11 +430,12 @@ async def fetch_with_aiohttp():
             response.raise_for_status()
             return await response.json()
 
+
 instances = asyncio.run(fetch_with_aiohttp())
 ```
 
 ## 🌐 **Enhanced ECS (Consortial) Support**
-FolioClient v1.0.0 provides improved support for FOLIO ECS (consortial) environments:
+FolioClient v1.0.0 and later provide improved support for FOLIO ECS (consortial) environments:
 
 ```Python
 # Check if connected to ECS environment
@@ -476,5 +476,34 @@ FolioClient v1.0.0 introduces several backwards-incompatible changes. Please rev
 
 ### Removed methods
 - `get_random_objects`
+
+## ⚠️ **Backwards-Incompatible Changes (v2.0.0)**
+
+FolioClient v2.0.0 replaces `httpx` with [`httpx2`](https://github.com/pydantic/httpx2) and reworks retry handling. There is no compatibility period. See the [CHANGELOG](CHANGELOG.md) for full details.
+
+### httpx → httpx2
+- **Dependency** - `httpx` is replaced by `httpx2>=2.18.1`. `get_folio_http_client()` and `get_folio_http_client_async()` return `httpx2.Client` / `httpx2.AsyncClient`, and `FolioAuth` is an `httpx2.Auth` subclass.
+- **Exceptions** - Change `except httpx.X` to `except httpx2.X` (for example `httpx2.HTTPStatusError`, `httpx2.ConnectError`). FOLIO exceptions derive from the `httpx2` classes.
+- **Timeouts** - Pass an `httpx2.Timeout`, a float, or a dict. Passing an `httpx.Timeout` raises a `TypeError`.
+- **TLS** - `ssl_verify=True` now uses the operating system trust store instead of the `certifi` bundle (`SSL_CERT_FILE` / `SSL_CERT_DIR` are still honored). A custom `ssl.SSLContext` still works for private CAs. On Python 3.13+, `httpx2` also applies stricter certificate validation.
+
+```python
+# before
+import httpx
+folio = FolioClient(..., timeout=httpx.Timeout(10.0))
+# after
+import httpx2
+folio = FolioClient(..., timeout=httpx2.Timeout(10.0))
+```
+
+### Retries
+- **`RetryPolicy`** - Retry behavior is configured with a single `RetryPolicy`, passed as `FolioClient(..., retry_policy=...)` or built from environment variables when the client is created. Retries are still off by default. See [Built-in Retry Logic](#built-in-retry-logic).
+- **New backoff defaults** - 5s initial delay (was 10s), waits capped at 300s (was unlimited; the cap also applies to `Retry-After`), and 25% random jitter.
+- **More failures are retried** - Timeouts, read/write errors, and 429 (honoring `Retry-After`), in addition to connection errors and 502/503/504. Connection errors previously were not retried by `folio_get` at all.
+- **Auth retries** - 401/403 handling lives entirely in `FolioAuth` (one token refresh and replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries.
+
+### Removed
+- **Decorators and helpers** - `folio_retry_on_server_error`, `folio_retry_on_auth_error`, `folio_retry_all_errors`, `should_retry_server_error`, `should_retry_auth_error`, `ServerErrorRetryCondition`, `AuthErrorRetryCondition`, `auth_refresh_callback`, `get_server_retry_config`, `get_auth_retry_config`
+- **Environment variables** - The `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the legacy un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables are ignored. Setting one emits a `DeprecationWarning`.
 
 For detailed usage and migration guidance, see the [documentation](https://folioclient.readthedocs.io).

@@ -332,18 +332,14 @@ for user in client.folio_get_all("/users", "users", query=query):
 FolioClient includes modern retry logic powered by [tenacity](https://tenacity.readthedocs.io/) that's optimized for performance:
 
 ```python
-import os
-from folioclient import FolioClient
+from folioclient import FolioClient, RetryPolicy
 
 # Configure optimal retry settings for your environment
-os.environ['FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES'] = '3'
-os.environ['FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY'] = '2.0'
-os.environ['FOLIOCLIENT_SERVER_ERROR_MAX_WAIT'] = '30'
+policy = RetryPolicy(max_retries=3, initial_delay=2.0, max_wait=30)
+client = FolioClient(..., retry_policy=policy)
 
-client = FolioClient(...)
-
-# All client methods automatically include retry logic
-users = client.folio_get("/users", "users")  # Retries on 502, 503, 504
+# folio_get retries transient failures (429, 502, 503, 504, connection errors, timeouts)
+users = client.folio_get("/users", "users")
 ```
 
 ### Performance Benefits
@@ -353,7 +349,7 @@ The built-in retry system provides:
 - **Zero overhead when no errors occur** - No performance penalty for successful requests
 - **Efficient backoff** - Exponential backoff prevents overwhelming servers
 - **Configurable limits** - Prevent runaway retry loops
-- **Automatic jitter** - Prevents thundering herd problems
+- **Jitter** - Random extra wait (25% by default) prevents thundering herd problems
 - **Async-aware** - Works seamlessly with async operations
 
 For detailed retry configuration, see the [Retry Configuration Guide](retry_configuration.md).

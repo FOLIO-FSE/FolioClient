@@ -30,7 +30,7 @@ FolioClient uses FOLIO's token-based authentication system:
 4. **Session Management**: Tokens are managed transparently across sync and async operations
 
 :::{note}
-The auth flow will attempt to reauthenticate (using credentials provided when instantiating the FolioClient instance) one minute before the token's original expiration time **or** whenever it receives a `401 (UNAUTHORIZED)` response from FOLIO in response to an `httpx2.Request` and then resubmit the request that raised the `401`. `403 (FORBIDDEN)` errors are handled by the [new retry handling](./retry_configuration.md).
+The auth flow will attempt to reauthenticate (using credentials provided when instantiating the FolioClient instance) one minute before the token's original expiration time **or** whenever it receives a `401 (UNAUTHORIZED)` response from FOLIO in response to an `httpx2.Request` and then resubmit the request that raised the `401`. `403 (FORBIDDEN)` responses are replayed once after a short delay, because FOLIO often reports transient failures as 403. See [retry configuration](./retry_configuration.md).
 :::
 
 ### Token Lifecycle

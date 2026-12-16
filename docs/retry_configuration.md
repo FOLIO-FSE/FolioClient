@@ -1,102 +1,151 @@
 # Retry Configuration
 
-FolioClient includes comprehensive retry logic powered by the [tenacity](https://tenacity.readthedocs.io/) library, along with granular timeout configuration for optimal HTTP client behavior. This modern retry system provides robust error handling with exponential backoff and extensive configuration options.
+FolioClient handles transient failures in three independent places. It helps to know which one you are configuring.
 
-## Overview
+| Layer | Handles | Configurable | On by default |
+|-------|---------|--------------|---------------|
+| **Authentication flow** (`FolioAuth`) | 401 (token rejected) and 403 (often a masked transient error) | 403 delay only | Yes |
+| **Stale-connection recovery** | `RemoteProtocolError` (for example a dropped keep-alive connection) | No | Yes |
+| **Backoff retries** (`RetryPolicy`, powered by [tenacity](https://tenacity.readthedocs.io/)) | Connection errors, timeouts, 429, 502, 503, 504 | Yes | **No**, opt-in |
 
-The retry system automatically handles:
-
-- **Server errors** (502, 503, 504) and connection errors
-- **Authorization errors** (403) with automatic re-authentication
-- **Remote protocol errors** with HTTP client recreation
-- **Exponential backoff** to avoid overwhelming servers
-- **Configurable limits** to prevent infinite retry loops
-
-There are two independent layers, and it is worth knowing which one you are configuring:
-
-1. **The authentication flow** (`FolioAuth`) always makes one automatic retry attempt on a
-   401 or a 403. This is not opt-in, and it applies to every request.
-2. **The retry decorators** (tenacity) add further attempts with exponential backoff on top
-   of that. These are opt-in via the environment variables below.
+The rest of this page is mostly about the third layer. Backoff retries perform **no additional attempts unless you enable them**.
 
 ## Quick Start
 
-The decorator-based retries perform **no additional attempts by default** - you must opt-in
-by setting environment variables. (The single authentication-flow retry described above
-happens regardless.)
+Enable retries with a `RetryPolicy`:
+
+```python
+from folioclient import FolioClient, RetryPolicy
+
+client = FolioClient(
+    "https://folio.example.org",
+    "tenant",
+    "username",
+    "password",
+    retry_policy=RetryPolicy(max_retries=3),
+)
+```
+
+or with an environment variable, read when the client is created:
 
 ```bash
-# Enable basic server error retries
 export FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=3
-
-# Enable auth error retries  
-export FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES=2
-
-# Your script will now automatically retry on transient errors
 python your_folio_script.py
+```
+
+An explicit `retry_policy=` always takes precedence over environment variables.
+
+## What Is Retried
+
+Backoff retries apply to `folio_get`, `folio_get_async`, `login` and `async_login`. They retry only failures that are likely to be transient:
+
+- **Connection errors** and other network errors
+- **Timeouts**
+- **Remote protocol errors**
+- **HTTP 429** (too many requests), 502 (bad gateway), 503 (service unavailable) and 504 (gateway timeout)
+
+Other errors, such as 400, 401, 404 and 500, are raised immediately. Writes (`folio_post`, `folio_put`, `folio_delete`) do not get backoff retries, because repeating them is not always safe.
+
+When retries are exhausted, the original FOLIO exception is raised (for example `FolioBadGatewayError`).
+
+If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits at least that long, up to `max_wait`.
+
+## RetryPolicy
+
+`RetryPolicy` is an immutable dataclass:
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `max_retries` | `0` | Retries after the first attempt (`0` = no retries) |
+| `initial_delay` | `5.0` | Seconds to wait before the first retry |
+| `factor` | `3.0` | Multiplier applied to the delay on each further retry |
+| `max_wait` | `300.0` | Upper limit in seconds for any single wait, including `Retry-After` (`inf` for no limit) |
+| `jitter` | `0.25` | Each wait is lengthened by a random 0 to 25% of itself so that clients which fail together do not retry together (`0` disables it) |
+
+Each `FolioClient` has its own policy, so two clients in one process can behave differently:
+
+```python
+from folioclient import FolioClient, RetryPolicy
+
+patient = FolioClient(..., retry_policy=RetryPolicy(max_retries=5, initial_delay=10))
+impatient = FolioClient(..., retry_policy=RetryPolicy(max_retries=1, initial_delay=1, jitter=0))
 ```
 
 ## Environment Variables
 
-### Server Error Retries
-
-Configure retry behavior for server errors (502, 503, 504) and connection issues:
+If you do not pass `retry_policy`, the policy is built from these variables **when the client is created**. Changing them afterwards does not affect an existing client.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES` | `0` | Maximum number of retry attempts (0 = no retries) |
-| `FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY` | `10.0` | Initial delay in seconds before first retry |
+| `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES` | `0` | Maximum number of retries (0 = no retries) |
+| `FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY` | `5.0` | Initial delay in seconds |
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR` | `3.0` | Exponential backoff multiplier |
-| `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | `unlimited` | Maximum wait time between retries |
+| `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | `300` | Maximum single wait in seconds. `unlimited`, `inf` or `none` removes the limit |
+| `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER` | `0.25` | Random extra wait as a fraction of each delay (`0` = none) |
 
-#### Max Wait Configuration
+:::{warning}
+The `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables from FolioClient 1.x were removed in 2.0. They are ignored, and setting one emits a `DeprecationWarning`. See the [migration guide](migration.md).
+:::
 
-The `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` variable supports:
+## Retry Timing
 
-- **Number** (e.g., `"60"`): Maximum wait time in seconds
-- **"unlimited"**, **"inf"**, or **"none"**: No maximum (default)
-- **Unset**: Same as unlimited (maintains backward compatibility)
+The wait before retry *n* is:
 
-```bash
-# Cap wait times at 2 minutes
-export FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=120
-
-# No cap on wait times (can grow very large)
-export FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=unlimited
+```
+delay = initial_delay * factor ^ (n - 1)
+delay = delay * (1 + random(0, jitter))
+delay = max(delay, Retry-After)      # if the server sent one
+wait  = min(delay, max_wait)
 ```
 
-### Auth Error Retries
+With the defaults and `max_retries=5` (jitter ignored for clarity):
 
-Configure retry behavior for authorization errors (403):
+| Retry | Calculation | Wait |
+|-------|-------------|------|
+| 1 | 5 * 3^0 | 5s |
+| 2 | 5 * 3^1 | 15s |
+| 3 | 5 * 3^2 | 45s |
+| 4 | 5 * 3^3 | 135s |
+| 5 | 5 * 3^4 = 405s | 300s (capped) |
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES` | `0` | Maximum number of retry attempts (0 = no retries) |
-| `FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY` | `10.0` | Initial delay in seconds before first retry |
-| `FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR` | `3.0` | Exponential backoff multiplier |
-| `FOLIOCLIENT_AUTH_ERROR_MAX_WAIT` | `60.0` | Maximum wait time between retries |
+## Configuration Examples
 
-**Note**: Auth errors include automatic re-authentication before retry attempts.
+### Conservative (most production environments)
 
-### Authentication Flow Retries
+```python
+RetryPolicy(max_retries=3, initial_delay=5, factor=3, max_wait=60)
+# waits about 5s, 15s, 45s
+```
 
-These apply to the single retry that `FolioAuth` performs inside the authentication flow,
-before the decorator-based retries above are involved.
+### Aggressive (frequent transient issues, long-running scripts)
+
+```python
+RetryPolicy(max_retries=6, initial_delay=2, factor=2, max_wait=120)
+# waits about 2s, 4s, 8s, 16s, 32s, 64s
+```
+
+### Development (fast feedback)
+
+```python
+RetryPolicy(max_retries=2, initial_delay=1, factor=2, max_wait=10, jitter=0)
+```
+
+## Authentication Flow Retries
+
+These are always on and are not part of `RetryPolicy`. `FolioAuth` handles them inside the HTTP client, where it can see and replay the request itself.
+
+- **401**: The token was rejected. FolioClient re-authenticates (unless another caller already refreshed it) and replays the request once, with no delay.
+- **403**: Replayed once after a short delay.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` | `1.0` | Seconds to wait before replaying a request that returned 403 |
 
-#### Why a 403 is retried at all
+### Why a 403 is retried at all
 
-FOLIO's Keycloak integration currently translates every backend error that is not a 200,
-401 or 403 into a **403**. In practice this means a 403 is frequently a *masked transient
-failure* - a timeout, a 502/503, a dropped connection - rather than a genuine permission
-denial. The authentication flow therefore replays a 403 once.
+FOLIO's Keycloak integration currently translates every backend error that is not a 200, 401 or 403 into a **403**. In practice a 403 is frequently a *masked transient failure* (a timeout, a 502/503, a dropped connection) rather than a genuine permission denial. The authentication flow therefore replays a 403 once.
 
-Because the condition has rarely cleared by the time an immediate replay reaches the
-server, the retry waits briefly first. The delay is deliberately short: a real permission
-denial cannot be distinguished from a masked transient today, so it pays the same cost.
+Because the condition has rarely cleared by the time an immediate replay reaches the server, the retry waits briefly first. The delay is deliberately short: a real permission denial cannot be distinguished from a masked transient today, so it pays the same cost.
 
 ```bash
 # Wait longer, for environments with slower-recovering transient failures
@@ -106,259 +155,96 @@ export FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=3.0
 export FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=0
 ```
 
-Set it to `0` if your deployment returns 403 only for genuine permission denials, since
-in that case the wait is pure overhead. Once FOLIO passes real status codes through rather
-than collapsing them into 403, `0` becomes the better default.
-
-For heavier recovery, combine this with `FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES`, which adds
-further attempts with exponential backoff *and* a fresh login between them.
+Set it to `0` if your deployment returns 403 only for genuine permission denials, since in that case the wait is pure overhead.
 
 :::{note}
-A 401 is always followed by re-authentication and one retry, with no delay, because a 401
-is an authoritative statement that the token was rejected rather than a possibly-masked
-transient. There is no delay setting for it.
+FolioClient 1.x could also retry a 403 several more times with exponential backoff and a fresh login (`FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES`). That option was removed in 2.0. A 403 now gets a single replay.
 :::
 
-### Legacy Variables
+## Stale-Connection Recovery
 
-For backward compatibility, these legacy environment variables are also supported:
+If a request fails with `RemoteProtocolError` (typically a keep-alive connection that the server or a proxy has already closed), FolioClient closes the HTTP client, creates a new one, and retries the request once immediately. This happens regardless of `RetryPolicy`. If it fails again, `RemoteProtocolError` is treated like any other transient failure by the backoff layer.
 
-| Legacy Variable | Modern Equivalent |
-|----------------|-------------------|
-| `SERVER_ERROR_RETRIES_MAX` | `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES` |
-| `SERVER_ERROR_RETRY_DELAY` | `FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY` |
-| `SERVER_ERROR_RETRY_FACTOR` | `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR` |
-| `AUTH_ERROR_RETRIES_MAX` | `FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES` |
-| `AUTH_ERROR_RETRY_DELAY` | `FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY` |
-| `AUTH_ERROR_RETRY_FACTOR` | `FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR` |
+## Monitoring Retries
 
-## Configuration Examples
-
-### Conservative Configuration
-
-Suitable for most production environments:
-
-```bash
-# Moderate retries with reasonable limits
-export FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=3
-export FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=5.0
-export FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=60
-
-export FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES=2  
-export FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY=5.0
-export FOLIOCLIENT_AUTH_ERROR_MAX_WAIT=30
-```
-
-This creates retry timing like:
-- Attempt 1: Immediate
-- Attempt 2: 5s delay  
-- Attempt 3: 15s delay
-- Attempt 4: 45s delay (capped at 60s for server errors)
-
-### Aggressive Configuration
-
-For environments with frequent transient issues:
-
-```bash
-# More retries with faster initial response
-export FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=5
-export FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=2.0
-export FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=2.0
-export FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=120
-
-export FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES=3
-export FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY=2.0
-export FOLIOCLIENT_AUTH_ERROR_RETRY_FACTOR=2.0
-```
-
-### Development Configuration
-
-Fast feedback for development environments:
-
-```bash
-# Quick retries for rapid development
-export FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES=2
-export FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=1.0
-export FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=2.0
-export FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=10
-
-export FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES=1
-export FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY=1.0
-```
-
-## Retry Timing Calculation
-
-The exponential backoff formula is:
-
-```
-delay = retry_delay * (retry_factor ^ attempt_number)
-actual_delay = min(delay, max_wait)
-```
-
-### Example Timing
-
-With default settings (`FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=10`, `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3`, `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=unlimited`):
-
-| Attempt | Calculation | Delay |
-|---------|-------------|-------|
-| 1 | Immediate | 0s |
-| 2 | 10 * 3^0 | 10s |
-| 3 | 10 * 3^1 | 30s |
-| 4 | 10 * 3^2 | 90s |
-| 5 | 10 * 3^3 | 270s |
-
-With `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=60`:
-
-| Attempt | Calculation | Capped Delay |
-|---------|-------------|--------------|
-| 1 | Immediate | 0s |
-| 2 | 10 * 3^0 | 10s |
-| 3 | 10 * 3^1 | 30s |
-| 4 | 10 * 3^2 = 90s | 60s (capped) |
-| 5 | 10 * 3^3 = 270s | 60s (capped) |
-
-## Advanced Usage
-
-### Programmatic Configuration
-
-While environment variables are the primary configuration method, you can also configure retries programmatically:
-
-```python
-import os
-from folioclient import FolioClient
-
-# Set configuration before creating client
-os.environ['FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES'] = '3'
-os.environ['FOLIOCLIENT_SERVER_ERROR_MAX_WAIT'] = '60'
-
-client = FolioClient(...)
-
-# All client methods now use the configured retry behavior
-users = client.folio_get("/users", "users")
-```
-
-### Monitoring Retries
-
-The retry system includes comprehensive logging. Enable INFO level logging to see retry attempts:
+Each backoff retry is logged at `INFO` on the `folioclient.retry` logger:
 
 ```python
 import logging
 
-# Enable retry logging
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger('folioclient.decorators')
 
-# Now you'll see retry attempts in your logs
-client = FolioClient(...)
+client = FolioClient(..., retry_policy=RetryPolicy(max_retries=3))
 users = client.folio_get("/users", "users")
 ```
 
-Example log output:
+Example output:
+
 ```
-INFO:folioclient.decorators:Retrying folio_get in 10.0 seconds...
-INFO:folioclient.decorators:Retrying folio_get in 30.0 seconds...
+INFO:folioclient.retry:Retrying FolioClient.folio_get in 5.7s (attempt 1) after FolioBadGatewayError: FOLIO bad gateway: Bad gateway - invalid response from FOLIO module
+INFO:folioclient.retry:Retrying FolioClient.folio_get in 16.2s (attempt 2) after FolioBadGatewayError: FOLIO bad gateway: Bad gateway - invalid response from FOLIO module
 ```
+
+For request-level detail (URLs and status codes), enable logging for `httpx2`.
 
 ## Best Practices
 
-### Production Environments
+1. **Start conservative**: 2 to 3 retries with moderate delays.
+2. **Keep the cap**: the default `max_wait=300` prevents very long hangs. Lower it if your scripts are interactive.
+3. **Enable retries for long-running scripts**: migrations and bulk loads benefit the most from riding out a module restart.
+4. **Consider downstream impact**: more retries means more load on a FOLIO system that may already be struggling.
+5. **Remember timeouts multiply**: a call with a 60 second read timeout and `max_retries=3` can take several minutes to fail.
 
-1. **Start conservative**: Begin with 2-3 retries and moderate delays
-2. **Monitor and adjust**: Use logging to understand retry patterns
-3. **Set reasonable limits**: Always configure `FOLIOCLIENT_*_MAX_WAIT` to prevent very long delays
-4. **Consider downstream impact**: More retries means more load on FOLIO servers
+## Custom Methods with Retry Protection
 
-### Development Environments
+If you subclass `FolioClient` and add methods that call FOLIO directly (for example a PATCH endpoint, or when you want more control over the request), you can reuse the same decorators that protect the built-in methods.
 
-1. **Faster feedback**: Use shorter delays and fewer retries
-2. **Enable logging**: Monitor retry behavior during development
-3. **Test edge cases**: Verify retry behavior under various failure conditions
+```python
+from folioclient import FolioClient
+from folioclient.decorators import handle_remote_protocol_error, use_client_session
+from folioclient.exceptions import folio_errors
+from folioclient.retry import retry_transient
 
-### Network-Specific Tuning
 
-- **Slow networks**: Increase `FOLIOCLIENT_*_RETRY_DELAY` and `FOLIOCLIENT_*_MAX_WAIT`
-- **Fast networks**: Decrease `FOLIOCLIENT_*_RETRY_DELAY` values for quicker recovery
-- **Unreliable networks**: Increase `FOLIOCLIENT_MAX_*_ERROR_RETRIES` but set reasonable `FOLIOCLIENT_*_MAX_WAIT`
-- **Stable networks**: Minimal retries may be sufficient
+class MyFolioClient(FolioClient):
+    @retry_transient
+    @folio_errors
+    @handle_remote_protocol_error
+    @use_client_session
+    def get_thing(self, thing_id):
+        resp = self.httpx_client.get(f"things/{thing_id}")
+        resp.raise_for_status()
+        return resp.json()
+```
 
-## Advanced Usage
-
-### Custom Methods with Retry Protection
-
-If you're subclassing FolioClient and adding custom methods, you can use the same retry decorators that protect the built-in methods. This is useful for complex operations that combine multiple FOLIO API calls, but you can't use the built-in `folio_*` http methods (eg. you're working with a PATCH api endpoint, or you just want greater control over the request).
-
-**Important Notes:**
-- Decorators must be imported from `folioclient.decorators`
-- Use the same decorator order  for consistent behavior
-- The `@use_client_session` decorator is required for HTTP operations
-- Your methods should follow the same patterns as built-in FolioClient methods
-- All retry configuration (environment variables) applies to your custom methods too
-
-**Handling Partial Success:**
-When using retry decorators with multi-step operations, be aware that server errors can result in partial success (e.g., user created but response lost). For simpler cases, consider breaking complex operations into smaller, idempotent methods.
-
-**Decorator Functions:**
-- `@folio_retry_on_server_error`: Retries on 502, 503, 504 errors and connection issues
-- `@folio_retry_on_auth_error`: Retries on 403 errors with automatic re-authentication  
-- `@handle_remote_protocol_error`: Handles connection protocol errors
-- `@use_client_session`: Required for HTTP operations that want to use the instance-level `httpx2.Client` or `AsyncClient` objects, if available (the decorator will create a temporary client if one does not exist or is closed)
-- `@folio_errors`: Translates httpx2 exceptions into FOLIO-specific exceptions
+- `@retry_transient` (from `folioclient.retry`) retries transient failures using the instance's `retry_policy`. It works on sync and async methods. Only use it on idempotent operations.
+- `@folio_errors` translates `httpx2` exceptions into FOLIO exceptions. Put `@retry_transient` above it; retries recognize both forms.
+- `@handle_remote_protocol_error` provides stale-connection recovery.
+- `@use_client_session` provides the instance-level `httpx2.Client` or `AsyncClient`, creating a temporary one if needed.
 
 :::{attention}
-The `handle_remote_protocol_error`, `use_client_session`, and `use_client_session_with_generator` decorators can only be applied to methods of FolioClient or a subclass, as they assume that `self` is a FolioClient instance. 
+`handle_remote_protocol_error`, `use_client_session` and `use_client_session_with_generator` can only be applied to methods of `FolioClient` or a subclass, as they assume `self` is a `FolioClient`.
 :::
 
+**Handling partial success:** server errors can result in partial success (for example, a record created but the response lost). Prefer small, idempotent methods when retrying.
 
 ## Troubleshooting
 
-### Common Issues
+**Retries not happening**
+- Retries are off by default. Set `max_retries` (or `FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES`) above 0.
+- Set environment variables *before* creating the client; they are read once.
+- Confirm the error is one that is retried (see [What Is Retried](#what-is-retried)). A 500, for example, is not.
+- Only `folio_get`, `folio_get_async` and login are retried. Writes are not.
 
-**Issue**: Retries not happening
-- **Check**: Verify environment variables are set
-- **Check**: Confirm error types match retry conditions (502, 503, 504 for server errors)
+**Retries taking too long**
+- Lower `max_wait`, `factor` or `max_retries`.
+- Check whether a `Retry-After` header is driving the wait; `max_wait` caps it.
 
-**Issue**: Retries taking too long
-- **Solution**: Set `FOLIOCLIENT_*_MAX_WAIT` to cap delays
-- **Solution**: Reduce `FOLIOCLIENT_*_RETRY_FACTOR` for slower growth
+**Too many retries**
+- Reduce `max_retries`, and check for a systemic problem causing repeated failures.
 
-**Issue**: Too many retries
-- **Solution**: Reduce `FOLIOCLIENT_MAX_*_ERROR_RETRIES`
-- **Solution**: Check for systemic issues causing repeated failures
+**Requests that end in a 403 take about a second longer than expected**
+- The authentication flow waits `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` (default `1.0s`) before replaying a 403, because FOLIO frequently reports masked transient failures as 403. If your deployment returns 403 only for genuine permission denials, set it to `0`.
 
-**Issue**: Requests that end in a 403 take about a second longer than expected
-- **Cause**: The authentication flow waits `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` (default
-  `1.0s`) before replaying a 403, because FOLIO frequently reports masked transient
-  failures as 403
-- **Solution**: If your deployment returns 403 only for genuine permission denials, set
-  `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY=0`
-
-### Debugging
-
-Enable debug logging to see detailed retry information:
-
-```python
-import logging
-logging.getLogger('tenacity').setLevel(logging.DEBUG)
-logging.getLogger('folioclient.decorators').setLevel(logging.DEBUG)
-```
-
-This will show:
-- Retry attempt details
-- Backoff calculations  
-- Success/failure outcomes
-- Total retry duration
-
-## Migration from Custom Retry Logic
-
-If you were previously using custom retry logic, the new system provides:
-
-- **Better performance**: Tenacity is optimized and well-tested
-- **More features**: Jitter, advanced backoff strategies, comprehensive logging
-- **Easier configuration**: Environment variables instead of code changes  
-- **Consistency**: Same retry behavior across all FolioClient methods
-
-To migrate:
-1. Remove custom retry code
-2. Set appropriate environment variables
-3. Test with your typical workloads
-4. Adjust configuration as needed
+**A DeprecationWarning mentions an environment variable**
+- You have a retry variable from FolioClient 1.x set. It no longer does anything. See the [migration guide](migration.md).
