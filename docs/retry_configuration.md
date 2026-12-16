@@ -44,7 +44,7 @@ Backoff retries apply to `folio_get`, `folio_get_async`, `login` and `async_logi
 - **Remote protocol errors**
 - **HTTP 429** (too many requests), 502 (bad gateway), 503 (service unavailable) and 504 (gateway timeout)
 
-Other errors, such as 400, 401, 404 and 500, are raised immediately. Writes (`folio_post`, `folio_put`, `folio_delete`) do not get backoff retries, because repeating them is not always safe.
+Other errors, such as 400, 401, 404 and 500, are raised immediately unless you change the status codes (see `status_codes` below). Writes (`folio_post`, `folio_put`, `folio_delete`) do not get backoff retries, because repeating them is not always safe.
 
 When retries are exhausted, the original FOLIO exception is raised (for example `FolioBadGatewayError`).
 
@@ -61,6 +61,7 @@ If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits 
 | `factor` | `3.0` | Multiplier applied to the delay on each further retry |
 | `max_wait` | `300.0` | Upper limit in seconds for any single wait, including `Retry-After` (`inf` for no limit) |
 | `jitter` | `0.25` | Each wait is lengthened by a random 0 to 25% of itself so that clients which fail together do not retry together (`0` disables it) |
+| `status_codes` | `{429, 502, 503, 504}` | HTTP statuses to retry. Connection errors and timeouts are always retried; an empty set retries only those. `401` and `403` are rejected because `FolioAuth` handles them |
 
 Each `FolioClient` has its own policy, so two clients in one process can behave differently:
 
@@ -82,6 +83,7 @@ If you do not pass `retry_policy`, the policy is built from these variables **wh
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR` | `3.0` | Exponential backoff multiplier |
 | `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | `300` | Maximum single wait in seconds. `unlimited`, `inf` or `none` removes the limit |
 | `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER` | `0.25` | Random extra wait as a fraction of each delay (`0` = none) |
+| `FOLIOCLIENT_RETRY_STATUS_CODES` | `429,502,503,504` | Comma-separated HTTP statuses to retry. Set but empty = none (connection errors and timeouts only) |
 
 :::{warning}
 The `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables from FolioClient 1.x were removed in 2.0. They are ignored, and setting one emits a `DeprecationWarning`. See the [migration guide](migration.md).

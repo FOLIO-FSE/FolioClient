@@ -22,7 +22,7 @@ import warnings
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from functools import wraps
-from typing import Any, Awaitable, Callable, ParamSpec, TypeVar, overload
+from typing import Any, Awaitable, Callable, Collection, ParamSpec, TypeVar, overload
 
 import httpx2
 from tenacity import (
@@ -58,6 +58,9 @@ _TRANSIENT_ERRORS = (
     FolioProtocolError,
 )
 _UNLIMITED = {"unlimited", "inf", "none"}
+
+# Handled by FolioAuth (refresh and replay), so retrying them here would multiply attempts.
+_AUTH_STATUS_CODES = frozenset({401, 403})
 
 # Environment variables read by folioclient 1.x that 2.0 no longer honors.
 _REMOVED_ENV_VARS = (
@@ -95,10 +98,16 @@ def _warn_removed_env_vars() -> None:
         )
 
 
-def is_transient(exc: BaseException) -> bool:
-    """Return True if ``exc`` is a failure worth retrying with backoff."""
+def is_transient(
+    exc: BaseException, status_codes: Collection[int] = TRANSIENT_STATUS_CODES
+) -> bool:
+    """Return True if ``exc`` is a failure worth retrying with backoff.
+
+    HTTP errors count only if their status is in ``status_codes``; connection problems and
+    timeouts always count.
+    """
     if isinstance(exc, httpx2.HTTPStatusError):
-        return exc.response.status_code in TRANSIENT_STATUS_CODES
+        return exc.response.status_code in status_codes
     return isinstance(exc, _TRANSIENT_ERRORS)
 
 
@@ -130,6 +139,9 @@ class RetryPolicy:
             ``Retry-After`` (``inf`` for none).
         jitter: Each wait is lengthened by a random 0 to ``jitter`` fraction of itself, so
             clients that fail together do not retry together. 0 disables it.
+        status_codes: HTTP statuses worth retrying (default 429, 502, 503, 504). Connection
+            errors and timeouts are retried regardless. An empty set retries only those.
+            401 and 403 are not allowed: ``FolioAuth`` owns them.
     """
 
     max_retries: int = 0
@@ -137,6 +149,17 @@ class RetryPolicy:
     factor: float = 3.0
     max_wait: float = 300.0
     jitter: float = 0.25
+    status_codes: frozenset[int] = TRANSIENT_STATUS_CODES
+
+    def __post_init__(self) -> None:
+        codes = frozenset(self.status_codes)
+        if bad := sorted(c for c in codes if not isinstance(c, int) or not 100 <= c <= 599):
+            raise ValueError(f"status_codes must be HTTP status codes (100-599), got {bad}")
+        if auth := sorted(codes & _AUTH_STATUS_CODES):
+            raise ValueError(
+                f"status_codes cannot include {auth}: 401/403 are handled by FolioAuth"
+            )
+        object.__setattr__(self, "status_codes", codes)
 
     @classmethod
     def from_env(cls) -> "RetryPolicy":
@@ -152,6 +175,12 @@ class RetryPolicy:
             max_wait = math.inf
         else:
             max_wait = float(raw_max)
+        raw_codes = os.environ.get("FOLIOCLIENT_RETRY_STATUS_CODES")
+        status_codes = (
+            cls.status_codes
+            if raw_codes is None
+            else frozenset(int(c) for c in raw_codes.split(",") if c.strip())
+        )
         return cls(
             max_retries=int(os.environ.get("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES") or 0),
             initial_delay=float(
@@ -160,6 +189,7 @@ class RetryPolicy:
             factor=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR") or cls.factor),
             max_wait=max_wait,
             jitter=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER") or cls.jitter),
+            status_codes=status_codes,
         )
 
     def _wait(self, state: RetryCallState) -> float:
@@ -177,7 +207,7 @@ class RetryPolicy:
         return {
             "stop": stop_after_attempt(self.max_retries + 1),
             "wait": self._wait,
-            "retry": retry_if_exception(is_transient),
+            "retry": retry_if_exception(lambda exc: is_transient(exc, self.status_codes)),
             "before_sleep": _log_retry,
             "reraise": True,
         }

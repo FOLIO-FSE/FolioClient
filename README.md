@@ -351,7 +351,10 @@ FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=5.0 # (default: 5 seconds initial delay)
 FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3.0 # (default: 3x exponential backoff: 5s, 15s, 45s, ...)
 FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=300 # (default: 300 seconds; also caps Retry-After. "unlimited"/"inf"/"none" for no cap)
 FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER=0.25 # (default: each wait is lengthened by up to 25% at random; 0 disables)
+FOLIOCLIENT_RETRY_STATUS_CODES=429,502,503,504 # (default; HTTP statuses to retry. Empty = connection errors/timeouts only. 401/403 not allowed)
 ```
+
+To retry a different set of HTTP statuses, pass `status_codes`, for example `RetryPolicy(max_retries=3, status_codes={503})` to retry only 503 or `{500, 502, 503, 504}` to include 500. Connection errors and timeouts are always retried.
 
 ## Timeout Configuration
 FolioClient provides granular timeout control for HTTP connections. Configure using environment variables or constructor parameters:
@@ -499,6 +502,7 @@ folio = FolioClient(..., timeout=httpx2.Timeout(10.0))
 ### Retries
 - **`RetryPolicy`** - Retry behavior is configured with a single `RetryPolicy`, passed as `FolioClient(..., retry_policy=...)` or built from environment variables when the client is created. Retries are still off by default. See [Built-in Retry Logic](#built-in-retry-logic).
 - **New backoff defaults** - 5s initial delay (was 10s), waits capped at 300s (was unlimited; the cap also applies to `Retry-After`), and 25% random jitter.
+- **Configurable status codes** - `RetryPolicy(status_codes=...)` or `FOLIOCLIENT_RETRY_STATUS_CODES` choose which HTTP statuses are retried (default 429, 502, 503, 504).
 - **More failures are retried** - Timeouts, read/write errors, and 429 (honoring `Retry-After`), in addition to connection errors and 502/503/504. Connection errors previously were not retried by `folio_get` at all.
 - **Auth retries** - 401/403 handling lives entirely in `FolioAuth` (one token refresh and replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries.
 
