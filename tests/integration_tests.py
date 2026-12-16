@@ -16,7 +16,6 @@ Environment: FOLIO Community Snapshot
 
 import pytest
 import asyncio
-from unittest.mock import patch
 import httpx2
 import os
 from uuid import uuid4
@@ -26,7 +25,6 @@ from folioclient.exceptions import (
     FolioAuthenticationError,
     FolioPermissionError,
     FolioResourceNotFoundError,
-    FolioValidationError,
     FolioClientClosed,
     FolioBadGatewayError,
 )
@@ -34,7 +32,6 @@ from folioclient.exceptions import (
 
 # Test configuration
 # pragma: warning disable=SC2068
-import os
 
 # Base tenant/credentials for the snapshot Eureka environments (gateway_url is supplied
 # by the per-environment configs below; the Okapi snapshot environments are decommissioned)
@@ -105,7 +102,7 @@ def server_config(request):
         if n == name:
             return cfg
     pytest.skip("No matching server config found")
-    
+
 
 @pytest.fixture
 def folio_client(server_config):
@@ -136,7 +133,7 @@ def folio_client_ecs(server_config):
     except (httpx2.ConnectError, httpx2.HTTPStatusError) as e:
         pytest.fail(
             "Failed to create FolioClient for ECS tests due to connection error: "
-            f"{getattr(e, 'response').text or e}")
+            f"{e.response.text or e}")
 
 class TestBasicFunctionality:
     """Test basic FolioClient functionality."""
@@ -155,7 +152,7 @@ class TestBasicFunctionality:
             # Test basic authentication by checking if we can get current user
             current_user = client.current_user
             assert current_user is not None
-        
+
         assert client.is_closed
 
     async def test_context_manager_async(self, server_config):
@@ -165,7 +162,7 @@ class TestBasicFunctionality:
             # Test basic authentication by checking if we can get current user
             current_user = client.current_user
             assert current_user is not None
-        
+
         assert client.is_closed
 
     def test_authentication_properties(self, folio_client):
@@ -180,7 +177,7 @@ class TestBasicFunctionality:
         """Test behavior with invalid credentials."""
         invalid_config = server_config.copy()
         invalid_config["password"] = "invalid_password"
-        
+
         with pytest.raises((FolioAuthenticationError, Exception)):
             with FolioClient(**invalid_config) as client:
                 client.current_user
@@ -202,7 +199,7 @@ class TestUserManagement:
         with folio_client:
             # Get current user ID
             current_user_id = folio_client.current_user
-            
+
             # Fetch user by ID
             user = folio_client.folio_get(f"/users/{current_user_id}")
             assert user["id"] == current_user_id
@@ -354,7 +351,7 @@ class TestDataPagination:
                 # Limit to first few users for testing
                 if len(all_users) >= 10:
                     break
-            
+
             assert len(all_users) > 0
             assert all(isinstance(user, dict) for user in all_users)
 
@@ -368,7 +365,7 @@ class TestDataPagination:
                 # Limit for testing
                 if len(active_users) >= 5:
                     break
-            
+
             assert len(active_users) > 0
             # Verify all returned users are active
             for user in active_users:
@@ -394,7 +391,7 @@ class TestErrorHandling:
             except FolioResourceNotFoundError:
                 # The endpoint might not exist in this FOLIO version
                 pytest.skip("Configurations endpoint not available")
-            except Exception as e:
+            except Exception:
                 # Other errors are acceptable for this test
                 # We mainly want to ensure the client doesn't crash
                 pass
@@ -409,7 +406,7 @@ class TestErrorHandling:
         """Test network error handling with invalid URL."""
         invalid_config = SNAPSHOT_CONFIG.copy()
         invalid_config["gateway_url"] = "https://invalid-url-that-should-not-exist.com"
-        
+
         # Should raise a connection-related FOLIO exception
         with pytest.raises(Exception):  # Could be various connection errors
             with FolioClient(**invalid_config) as client:
@@ -453,10 +450,10 @@ class TestCachedProperties:
         with folio_client:
             # Access a cached property
             original_types = folio_client.identifier_types
-            
+
             # Clear cached properties
             folio_client._clear_cached_properties()
-            
+
             # Access again - should work (might be same value but freshly fetched)
             new_types = folio_client.identifier_types
             assert isinstance(new_types, list)
@@ -549,11 +546,11 @@ class TestECSFunctionality:
         with folio_client:
             # This would test setting ECS central tenant if available
             original_central_tenant = folio_client.ecs_central_tenant_id
-            
+
             # In a real ECS environment, you would test:
             # folio_client.ecs_central_tenant_id = "some_central_tenant_id"
             # assert folio_client.ecs_central_tenant_id == "some_central_tenant_id"
-            
+
             # For now, just ensure the property is accessible
             assert original_central_tenant is None or isinstance(original_central_tenant, str)
 
@@ -563,14 +560,14 @@ class TestECSFunctionality:
         with folio_client:
             # This would test tenant switching if ECS is available
             original_tenant = folio_client.tenant_id
-            
+
             # In a real ECS environment, you would test:
             # if folio_client.is_ecs and folio_client.ecs_members:
             #     member_tenant = folio_client.ecs_members[0]["id"]
             #     folio_client.tenant_id = member_tenant
             #     assert folio_client.tenant_id == member_tenant
             #     folio_client.tenant_id = original_tenant
-            
+
             # For now, just ensure the tenant_id property works
             assert isinstance(original_tenant, str)
             assert len(original_tenant) > 0
@@ -585,14 +582,18 @@ class FaultInjector:
     being sent; everything else, and every request after the budget is spent, is real.
     """
 
-    def __init__(self, fault, times, path_contains):
+    def __init__(self, fault, times, path_contains, skip=0):
         self.fault = fault  # callable(request) -> httpx2.Response, or an Exception
         self.remaining = times
+        self.skip = skip  # matching requests to let through before injecting
         self.injected = 0
         self.path_contains = path_contains
 
     def _next(self, request):
         if self.remaining > 0 and self.path_contains in request.url.path:
+            if self.skip > 0:
+                self.skip -= 1
+                return None
             self.remaining -= 1
             self.injected += 1
             fault = self.fault
@@ -633,8 +634,8 @@ def inject(monkeypatch):
     """Return a function that activates a FaultInjector for all httpx2 clients created after."""
     real_client, real_async = httpx2.Client, httpx2.AsyncClient
 
-    def activate(fault, times=1, path_contains="/users"):
-        injector = FaultInjector(fault, times, path_contains)
+    def activate(fault, times=1, path_contains="/users", skip=0):
+        injector = FaultInjector(fault, times, path_contains, skip)
 
         class FaultyClient(real_client):
             def __init__(self, *args, **kwargs):
@@ -767,6 +768,55 @@ class TestRetryHandlers:
             assert client.folio_get("/users", "users", **USERS)
         assert injector.injected == 1
 
+    # --- folio_get_all: each page goes through folio_get, so each is retried on its own ---
+
+    @staticmethod
+    def _ids(items):
+        return sorted(i["id"] for i in items)
+
+    @pytest.mark.parametrize("query", ["cql.allRecords=1", None], ids=["offset", "id-offset"])
+    def test_get_all_retries_a_failed_page(self, server_config, inject, query):
+        from itertools import islice
+
+        with FolioClient(**server_config) as baseline:
+            expected = list(islice(baseline.folio_get_all("/users", "users", query, limit=1), 3))
+        if len(expected) < 3:
+            pytest.skip("needs at least 3 users to paginate")
+
+        client = self._client(server_config)
+        injector = inject(_status(502), times=2, skip=1)  # page 1 succeeds, page 2 fails twice
+        with client:
+            got = list(islice(client.folio_get_all("/users", "users", query, limit=1), 3))
+        assert injector.injected == 2
+        assert len(got) == 3
+        assert len({i["id"] for i in got}) == 3  # no duplicates from the retried page
+        if query is None:  # id-offset paging is deterministic
+            assert self._ids(got) == self._ids(expected)
+
+    def test_get_all_without_policy_fails_on_transient_page(self, server_config, inject):
+        client = self._client(server_config, RetryPolicy())
+        injector = inject(_status(502), times=1, skip=1)
+        with client:
+            with pytest.raises(FolioBadGatewayError):
+                list(client.folio_get_all("/users", "users", None, limit=1))
+        assert injector.injected == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("query", ["cql.allRecords=1", None], ids=["offset", "id-offset"])
+    async def test_get_all_async_retries_a_failed_page(self, server_config, inject, query):
+        client = self._client(server_config)
+        injector = inject(_status(503), times=2, skip=1)
+        got = []
+        async with client:
+            async for item in client.folio_get_all_async("/users", "users", query, limit=1):
+                got.append(item)
+                if len(got) == 3:
+                    break
+        if len(got) < 3:
+            pytest.skip("needs at least 3 users to paginate")
+        assert injector.injected == 2
+        assert len({i["id"] for i in got}) == 3
+
 
 class TestPerformanceAndLimits:
     """Test performance characteristics and limits."""
@@ -782,7 +832,7 @@ class TestPerformanceAndLimits:
                     client.folio_get_async("/holdings-storage/holdings", query_params={"limit": 5}),
                 ]
                 results = await asyncio.gather(*tasks, return_exceptions=True)
-                
+
                 # Check that all requests completed (successfully or with known errors)
                 for result in results:
                     assert result is not None
@@ -793,7 +843,7 @@ class TestPerformanceAndLimits:
         """Test custom timeout configuration."""
         config_with_timeout = server_config.copy()
         config_with_timeout["timeout"] = 30.0  # 30 second timeout
-        
+
         with FolioClient(**config_with_timeout) as client:
             # Test that client works with custom timeout
             users = client.folio_get("/users", query_params={"limit": 5})
@@ -808,7 +858,7 @@ class TestPerformanceAndLimits:
                 instance_count += 1
                 if instance_count >= 1500000:
                     break
-            
+
             assert instance_count >= 1500000
 
 if __name__ == "__main__":
