@@ -1,12 +1,32 @@
 # FolioClient
 ![test and lint](https://github.com/folio-fse/FolioClient/actions/workflows/python-package.yml/badge.svg)    
-FolioClient is a modern, async-capable Python library that provides a comprehensive interface to FOLIO Library Systems Platform APIs. Built on HTTPX with robust authentication, automatic token management, and full support for both synchronous and asynchronous operations.
+FolioClient is a modern, async-capable Python library that provides a comprehensive interface to FOLIO Library Systems Platform APIs. Built on [httpx2](https://github.com/pydantic/httpx2) with robust authentication, automatic token management, and full support for both synchronous and asynchronous operations.
+
+## What's new in 2.0
+
+FolioClient 2.0 replaces `httpx` with `httpx2` and reworks retries. Some of the fixes were also released for 1.x, so the table shows where each change is available:
+
+| Change | 2.0 | In 1.x |
+|--------|-----|--------|
+| `httpx2` replaces `httpx` (breaking) | ✅ | No |
+| Per-client `RetryPolicy` (`retry_policy=`), read when the client is created instead of at import time | ✅ | No |
+| New backoff defaults (5s initial delay, 300s cap, 25% jitter) | ✅ | No |
+| A response with `Retry-After` is retried even with retries off (`retry_after_retries`) | ✅ | No |
+| Timeouts, read/write errors and 429 are retried; connection errors are now retried by `folio_get` | ✅ | No |
+| Opt-in retries for writes (`idempotent=True`), configurable `status_codes` | ✅ | No |
+| `retry_forbidden=` turns off the one-time 403 replay | ✅ | No |
+| Retry settings are validated, and a bad `FOLIOCLIENT_*` value names the variable | ✅ | No |
+| A dropped keep-alive connection is retried on the same client, without closing it under other callers | ✅ | v1.1.4 |
+| The async client is rebuilt under the right attribute after a dropped connection | ✅ | v1.1.2 (superseded by the line above) |
+| Deleting a record that is already gone (404) returns `None` | ✅ | v1.1.3 |
+
+Everything else in this README was already available in 1.x. Headings say which release introduced a feature where it matters. The breaking changes are listed under **Backwards-Incompatible Changes (v2.0.0)** below and in the [migration guide](docs/migration.md).
 
 ## Features
 
 ### 🚀 **Modern Async Architecture (New in v1.0.0)**
 * **Full async/await support** - All API methods now have async counterparts for high-performance concurrent operations
-* **HTTPX-based** - Modern HTTP client with HTTP/2 support, connection pooling, and better performance
+* **httpx2-based** - Modern HTTP client with connection pooling and sync and async support (replaced `httpx` in 2.0)
 * **Context manager support** - Proper resource cleanup with `async with` syntax
 
 ### 🔐 **Enhanced Authentication**
@@ -26,7 +46,7 @@ FolioClient is a modern, async-capable Python library that provides a comprehens
 * **Cached reference data** - Common inventory data cached as properties for performance
 * **JSON Schema validation** - Latest FOLIO schemas fetched automatically
 * **FOLIO-specific exceptions** - Meaningful error types (FolioAuthenticationError, FolioValidationError, etc.)
-* **Intelligent retry logic** - Modern [tenacity](https://github.com/jd/tenacity)-based exponential backoff with configurable limits
+* **Configurable retry logic (reworked in 2.0)** - Opt-in exponential backoff with jitter and `Retry-After` support, built on [tenacity](https://github.com/jd/tenacity) and configured per client with a `RetryPolicy`
 * **Granular timeout control** - Configure connection, read, write, and pool timeouts via environment variables or constructor
 
 ## Installing
@@ -171,7 +191,7 @@ tasks = [
 results = await asyncio.gather(*tasks)
 ```
 
-### 🆕 **Custom Request Headers (New)**
+### 🆕 **Custom Request Headers (New in v1.0.13)**
 Every `folio_get`, `folio_put`, `folio_post`, and `folio_delete` method (and their `_async` and `folio_get_all*` counterparts) accepts an optional `headers` keyword argument. These headers are sent in addition to the standard FOLIO authentication/tenant headers on that single request - they are not stored on the client or applied to any other calls. This is useful for APIs that require additional context via headers, such as `mod-custom-fields`, which scopes custom fields to a module via the `x-okapi-module-id` header:
 
 ```Python
@@ -193,17 +213,17 @@ FolioClient v1.0.0 introduces **cookie-based authentication** with automatic tok
 
 ```Python
 # The token is accessible as a property of the FolioClient instance
-auth_token = fc.okapi_token
+auth_token = fc.access_token
 print(auth_token)
 # eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJNQXJBbm10WUV2azV6TTdtQ3puMmIzZDJlZ1NsNk5rZUsxRjBaV1cxd1d3In0...
 
 # Headers automatically include valid auth tokens
-print(fc.okapi_headers)
+print(fc.folio_headers)
 # {'x-okapi-tenant': 'diku', 'x-okapi-token': 'eyJhbGciOiJSUzI1NiIs...', 'content-type': 'application/json'}
 ```
 
-### 🆕 **Using Pre-configured HTTPX Clients (New)**
-For advanced scenarios, get pre-configured HTTPX clients with built-in FOLIO authentication:
+### 🆕 **Using Pre-configured httpx2 Clients (Since v1.0.0; httpx2 clients in v2.0)**
+For advanced scenarios, get pre-configured httpx2 clients with built-in FOLIO authentication:
 
 ```Python
 # Synchronous client
@@ -225,7 +245,7 @@ async with fc.get_folio_http_client_async() as client:
 
 The pre-configured clients include:
 - ✅ **Automatic authentication** with cookie-based sessions
-- ✅ **Modern retry logic** powered by tenacity for robust error handling
+- ✅ **Automatic 401 and 403 handling** - an expired or rejected token is refreshed and the request replayed (the backoff retries in [Built-in Retry Logic](#built-in-retry-logic) apply to FolioClient's own methods, not to these clients)
 - ✅ **Proper FOLIO headers** (tenant, content-type)
 - ✅ **Base URL configuration** - just use relative paths
 - ✅ **SSL verification** settings from your FolioClient instance
@@ -235,7 +255,7 @@ The pre-configured clients include:
 FolioClient v1.0.0 introduces a comprehensive **FOLIO-specific exception hierarchy** that provides semantic context for different types of errors encountered when working with FOLIO APIs.
 
 ### Exception Hierarchy
-All FOLIO exceptions inherit from `FolioError` and preserve the original HTTPX exception information:
+All FOLIO exceptions inherit from `FolioError` and preserve the original httpx2 exception information:
 
 ```Python
 from folioclient import (
@@ -261,7 +281,7 @@ from folioclient import (
 ```
 
 ### Automatic Exception Handling
-**All FolioClient HTTP convenience methods automatically convert HTTPX exceptions to appropriate FOLIO exceptions:**
+**All FolioClient HTTP convenience methods automatically convert httpx2 exceptions to appropriate FOLIO exceptions:**
 
 ```Python
 try:
@@ -326,7 +346,7 @@ except FolioAuthenticationError:
 ```
 
 ## Built-in Retry Logic
-Retries are handled in three separate places:
+**Reworked in 2.0.** In 1.x, retries were tenacity decorators configured by environment variables that were read when `folioclient` was imported. In 2.0 they are configured per client with a `RetryPolicy` (see [What's new in 2.0](#whats-new-in-20)). Retries are handled in three separate places:
 
 - **Authentication** (`FolioAuth`): a 401 refreshes the token and replays the request once; a 403 (often a masked transient error from FOLIO's Keycloak integration) is replayed once after a short delay (`FOLIOCLIENT_FORBIDDEN_RETRY_DELAY`, default 1s).
 - **Stale connections**: a `RemoteProtocolError` (a pooled connection the server closed) is retried once, immediately, on the same client; if that fails too, the client is rebuilt for one last try. Writes are replayed this way only with `idempotent=True`.
@@ -359,6 +379,8 @@ FOLIOCLIENT_RETRY_STATUS_CODES=429,502,503,504 # (default; HTTP statuses to retr
 To retry a different set of HTTP statuses, pass `status_codes`, for example `RetryPolicy(max_retries=3, status_codes={503})` to retry only 503 or `{500, 502, 503, 504}` to include 500. Once retries are enabled, connection errors and timeouts are retried whatever `status_codes` says.
 
 ## Timeout Configuration
+Available since v1.0.0. In 2.0, pass an `httpx2.Timeout` (an `httpx.Timeout` raises a `TypeError`).
+
 FolioClient provides granular timeout control for HTTP connections. Configure using environment variables or constructor parameters:
 
 ```bash
@@ -422,7 +444,7 @@ import asyncio
 # Synchronous with requests
 with requests.Session() as session:
     response = session.get(
-        fc.gateway_url + "/instance-storage/instances", headers=fc.okapi_headers
+        fc.gateway_url + "/instance-storage/instances", headers=fc.folio_headers
     )
     response.raise_for_status()
     instances = response.json()
@@ -430,7 +452,7 @@ with requests.Session() as session:
 
 # Asynchronous with aiohttp
 async def fetch_with_aiohttp():
-    async with aiohttp.ClientSession(headers=fc.okapi_headers) as session:
+    async with aiohttp.ClientSession(headers=fc.folio_headers) as session:
         async with session.get(fc.gateway_url + "/instance-storage/instances") as response:
             response.raise_for_status()
             return await response.json()
@@ -468,12 +490,12 @@ instances = fc.folio_get("/instance-storage/instances", query_params={"limit": 1
 FolioClient v1.0.0 introduces several backwards-incompatible changes. Please review before upgrading:
 
 ### Major Changes
-- **Python 3.10+ required** - Dropped support for Python 3.8 and 3.9
+- **Python 3.10+ required** - Dropped support for Python 3.8 and 3.9 (v1.1.0 later raised the minimum to Python 3.11)
 - **Timeout parameter behavior** - The `timeout` parameter now distinguishes between `None` (explicit no timeout) and unset (use environment defaults)
 - **Property return types** - Some properties now return different object types for better type safety
 
 ### Deprecated Properties
-- **`http_timeout` property** - Now returns `httpx.Timeout` object instead of original parameter value. Will be removed in future release.
+- **`http_timeout` property** - Now returns a timeout object (`httpx.Timeout` in 1.x, `httpx2.Timeout` in 2.0) instead of the original parameter value. Will be removed in future release.
 - **`okapi_url` property** - Use `gateway_url` instead
 - **`okapi_headers` property** - Use `folio_headers` instead
 - **`okapi_token` property** - Use `access_token` instead
