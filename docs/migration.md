@@ -70,7 +70,7 @@ With `ssl_verify=True` (the default), FolioClient 2.0 verifies certificates agai
 
 ### Retries
 
-Retry handling was reworked around a single `RetryPolicy`. Retries are still **off by default**, with one exception: a 429/503 that carries `Retry-After` is retried up to `retry_after_retries` (default 5) times even when `max_retries` is 0. Set `retry_after_retries=0` to restore the old behavior. See the [Retry Configuration](retry_configuration.md) guide for the full reference.
+Retry handling was reworked around a single `RetryPolicy`. Retries are still **off by default**, with one exception: a retryable response (by default 429, 502, 503 or 504) that carries `Retry-After` is retried up to `retry_after_retries` (default 5) times even when `max_retries` is 0. Set `retry_after_retries=0` to restore the old behavior. See the [Retry Configuration](retry_configuration.md) guide for the full reference.
 
 #### What changed
 
@@ -106,6 +106,7 @@ RetryPolicy(max_retries=3, initial_delay=10, factor=3, max_wait=float("inf"), ji
 | `FOLIOCLIENT_SERVER_ERROR_MAX_WAIT` | Unchanged (default is now `300`) |
 | — | New: `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER` |
 | — | New: `FOLIOCLIENT_RETRY_STATUS_CODES` |
+| — | New: `FOLIOCLIENT_RETRY_AFTER_RETRIES` |
 | `FOLIOCLIENT_FORBIDDEN_RETRY_DELAY` | Unchanged |
 | `FOLIOCLIENT_MAX_AUTH_ERROR_RETRIES` | **Removed** |
 | `FOLIOCLIENT_AUTH_ERROR_RETRY_DELAY` | **Removed** |

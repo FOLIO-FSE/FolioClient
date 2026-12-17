@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New `retry_policy=` keyword on `FolioClient`; the default is `RetryPolicy.from_env()`, read when the client is created rather than at import time.
   - Backoff defaults changed: initial delay 5s (was 10s), wait capped at 300s (was unlimited; the cap also applies to `Retry-After`), and 25% random jitter added (`jitter=`, `FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER`). Retries remain off by default (`max_retries=0`); factor stays 3.
   - `folio_post`, `folio_put`, `folio_delete` and their `_async` versions accept `idempotent=True` to opt a call in to the client's `RetryPolicy` (new `retry_if_idempotent` decorator). Writes are still not retried by default.
-  - A response that carries `Retry-After` (a retryable 429/503) is now retried even when `max_retries` is 0, up to `retry_after_retries` times (default 5; `FOLIOCLIENT_RETRY_AFTER_RETRIES`, 0 turns it off), so unattended jobs ride out a module sidecar that is starting up. Reads, `login` and `idempotent=True` writes, plus any write whose 503 body shows a module sidecar stopped it before the module (`entitlements_not_loaded_error`, `routes_not_initialized_error`, `mod_users_keycloak_target_not_resolved_error`), which is safe to repeat.
+  - A response that carries `Retry-After` (a retryable status: by default 429, 502, 503 or 504) is now retried even when `max_retries` is 0, up to `retry_after_retries` times (default 5; `FOLIOCLIENT_RETRY_AFTER_RETRIES`, 0 turns it off), so unattended jobs ride out a module sidecar that is starting up. Reads, `login` and `idempotent=True` writes, plus any write whose 503 body shows a module sidecar stopped it before the module (`entitlements_not_loaded_error`, `routes_not_initialized_error`, `mod_users_keycloak_target_not_resolved_error`), which is safe to repeat.
   - `RetryPolicy` validates its fields when it is created (counts must be non-negative integers, delays finite non-negative numbers, `factor` at least 1), and an invalid `FOLIOCLIENT_*` retry variable raises an error that names the variable. A `Retry-After` value that is not finite, or an HTTP date without an offset, is no longer misread.
   - New `retry_forbidden=` keyword on `FolioClient` (default `True`). `FolioClient(..., retry_forbidden=False)` turns the one-time 403 replay off for that client, for deployments where a 403 can be trusted to mean a genuine permission denial. The replay stays on by default: even on sidecars that pass Keycloak's real error statuses through, a failure to reach Keycloak at all is still reported as a 403.
   - Which HTTP statuses are retried is configurable: `RetryPolicy(status_codes=...)` or `FOLIOCLIENT_RETRY_STATUS_CODES` (comma-separated; default `429,502,503,504`). Connection errors and timeouts are always retried. 401 and 403 are rejected because `FolioAuth` owns them.
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `RemoteProtocolError` (a pooled connection the server dropped) no longer closes the shared client under other threads or tasks. The request is retried once on the same client, since the pool discards the broken connection, and the client is rebuilt only if that fails too (once, under a lock, without closing the old client until the `FolioClient` is closed). Previously, concurrent calls on a shared client failed with `ReadError` or `Bad file descriptor`, and an async client used without `async with` was left bound to a closed event loop.
 - Unflagged writes (`folio_post`, `folio_put`, `folio_delete`) are no longer replayed after a `RemoteProtocolError`, because the server may already have processed them. Pass `idempotent=True` to opt in.
 - Deleting a record that no longer exists (404) now returns `None` as the `folio_delete` docs always said. The 404 was already meant to be logged and not raised, but a plain-text 404 body, which FOLIO sends, raised a raw `JSONDecodeError`. A delete reply with no JSON body now returns `None`; a JSON body is still returned. This also makes a retried `idempotent=True` delete succeed when the first attempt had already gone through. Also back-ported to v1.1.3.
-- Connection errors, timeouts and similar transport failures were never retried by `folio_get`/`login`: `folio_errors` translated them into `FolioConnectionError` subclasses that the retry check did not recognize. They are now retried according to the `RetryPolicy`.
+- Connection errors, timeouts and similar transport failures were never retried by `folio_get`: `folio_errors` translated them into `FolioConnectionError` subclasses that the retry check did not recognize. (`login` was not wrapped by `folio_errors`, so it did retry a raw `ConnectError`, but not timeouts or read/write errors.) They are now retried according to the `RetryPolicy`.
 
 ### Changed
 - `handle_remote_protocol_error` logs through the module logger (`folioclient.decorators`) instead of the root logger. Retry messages are logged by `folioclient.retry` at INFO; the old `folioclient.decorators` retry messages are gone, so update any log filters that matched them.
@@ -47,6 +47,21 @@ import httpx2
 
 folio = FolioClient(..., timeout=httpx2.Timeout(10.0))
 ```
+
+## v1.1.4
+
+### Fixed
+- A `RemoteProtocolError` (a pooled connection the server dropped) no longer closes the shared client under other threads or tasks. The request is retried once on the same client, since the pool discards the broken connection, and the client is rebuilt only if that fails too (once, under a lock, without closing the old client until the `FolioClient` is closed). Previously, since 1.1.2 made the async rebuild take effect, concurrent calls on a shared client failed with `ReadError` or `Bad file descriptor`, and an async client used without `async with` was left bound to a closed event loop.
+
+## v1.1.3
+
+### Fixed
+- Deleting a record that no longer exists (404) now returns `None` as the `folio_delete` docs always said. The 404 was already meant to be logged and not raised, but a plain-text 404 body, which FOLIO sends, raised a raw `JSONDecodeError`. A delete reply with no JSON body now returns `None`; a JSON body is still returned.
+
+## v1.1.2
+
+### Fixed
+- `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls.
 
 ## v1.1.1
 

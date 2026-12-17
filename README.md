@@ -330,7 +330,8 @@ Retries are handled in three separate places:
 
 - **Authentication** (`FolioAuth`): a 401 refreshes the token and replays the request once; a 403 (often a masked transient error from FOLIO's Keycloak integration) is replayed once after a short delay (`FOLIOCLIENT_FORBIDDEN_RETRY_DELAY`, default 1s).
 - **Stale connections**: a `RemoteProtocolError` (a pooled connection the server closed) is retried once, immediately, on the same client; if that fails too, the client is rebuilt for one last try. Writes are replayed this way only with `idempotent=True`.
-- **Transient failures** (opt-in, powered by **tenacity**): connection errors, timeouts, and 429/502/503/504 responses are retried with exponential backoff. A `Retry-After` header on a 429/503 is honored (capped by the max wait), and such a response is retried up to `retry_after_retries` times (default 5) even when `max_retries` is 0, so a long-running job rides out a sidecar restart. Writes are retried this way only when the 503 body shows the sidecar never forwarded the request, or with `idempotent=True`. Applies to `login`/`async_login` and `folio_get`/`folio_get_async`. Writes (`folio_post`, `folio_put`, `folio_delete`, and their async versions) are retried only when you pass `idempotent=True` for a call that is safe to repeat.
+- **Transient failures** (opt-in, powered by **tenacity**): connection errors, timeouts, and 429/502/503/504 responses are retried with exponential backoff. This applies to `login`/`async_login` and `folio_get`/`folio_get_async`. A `Retry-After` header on a retryable response is honored (capped by the max wait), and such a response is retried up to `retry_after_retries` times (default 5) even when `max_retries` is 0, so a long-running job rides out a sidecar restart.
+- **Writes** (`folio_post`, `folio_put`, `folio_delete`, and their async versions) are not retried unless you pass `idempotent=True` for a call that is safe to repeat. The one exception is a module sidecar's 503 whose body shows it never forwarded the request, which is retried without the flag.
 
 Configure the backoff with a `RetryPolicy`, per client:
 
@@ -351,10 +352,11 @@ FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY=5.0 # (default: 5 seconds initial delay)
 FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR=3.0 # (default: 3x exponential backoff: 5s, 15s, 45s, ...)
 FOLIOCLIENT_SERVER_ERROR_MAX_WAIT=300 # (default: 300 seconds; also caps Retry-After. "unlimited"/"inf"/"none" for no cap)
 FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER=0.25 # (default: each wait is lengthened by up to 25% at random; 0 disables)
+FOLIOCLIENT_RETRY_AFTER_RETRIES=5 # (default; retries allowed when the server sends Retry-After, even if max retries is 0. 0 = off)
 FOLIOCLIENT_RETRY_STATUS_CODES=429,502,503,504 # (default; HTTP statuses to retry. Empty = connection errors/timeouts only. 401/403 not allowed)
 ```
 
-To retry a different set of HTTP statuses, pass `status_codes`, for example `RetryPolicy(max_retries=3, status_codes={503})` to retry only 503 or `{500, 502, 503, 504}` to include 500. Connection errors and timeouts are always retried.
+To retry a different set of HTTP statuses, pass `status_codes`, for example `RetryPolicy(max_retries=3, status_codes={503})` to retry only 503 or `{500, 502, 503, 504}` to include 500. Once retries are enabled, connection errors and timeouts are retried whatever `status_codes` says.
 
 ## Timeout Configuration
 FolioClient provides granular timeout control for HTTP connections. Configure using environment variables or constructor parameters:

@@ -4,7 +4,7 @@ FolioClient handles transient failures in three independent places. It helps to 
 
 | Layer | Handles | Configurable | On by default |
 |-------|---------|--------------|---------------|
-| **Authentication flow** (`FolioAuth`) | 401 (token rejected) and 403 (often a masked transient error) | 403 delay only | Yes |
+| **Authentication flow** (`FolioAuth`) | 401 (token rejected) and 403 (often a masked transient error) | The 403 delay (`FOLIOCLIENT_FORBIDDEN_RETRY_DELAY`) and whether a 403 is replayed (`retry_forbidden=`); 401 handling is fixed | Yes |
 | **Stale-connection recovery** | `RemoteProtocolError` (for example a dropped keep-alive connection) | No | Yes |
 | **Backoff retries** (`RetryPolicy`, powered by [tenacity](https://tenacity.readthedocs.io/)) | Connection errors, timeouts, 429, 502, 503, 504 | Yes | **No**, opt-in (except when the server sends `Retry-After`) |
 
@@ -48,11 +48,11 @@ Other errors, such as 400, 401, 404 and 500, are raised immediately unless you c
 
 When retries are exhausted, the original FOLIO exception is raised (for example `FolioBadGatewayError`).
 
-If the server sends a `Retry-After` header with a 429 or 503, FolioClient waits at least that long, up to `max_wait`.
+If the server sends a `Retry-After` header with any status in `status_codes` (by default 429, 502, 503 or 504), FolioClient waits at least that long, up to `max_wait`.
 
 ### When the server asks for a retry
 
-A response that carries `Retry-After` (a retryable 429 or 503) is the server asking you to try again, for example while a module sidecar is still loading its entitlements or routes, or after it dropped a stale token. For long-running unattended jobs, waiting that out is better than failing, so these responses are retried **even when `max_retries` is `0`**, up to `retry_after_retries` times (default 5). The wait is the usual backoff or the requested time, whichever is longer, capped by `max_wait`. If `max_retries` is higher than `retry_after_retries`, the higher limit applies.
+A response that carries `Retry-After` (any status in `status_codes`, by default 429, 502, 503 or 504) is the server asking you to try again, for example while a module sidecar is still loading its entitlements or routes, or after it dropped a stale token. For long-running unattended jobs, waiting that out is better than failing, so these responses are retried **even when `max_retries` is `0`**, up to `retry_after_retries` times (default 5). The wait is the usual backoff or the requested time, whichever is longer, capped by `max_wait`. If `max_retries` is higher than `retry_after_retries`, the higher limit applies.
 
 This applies only to statuses in `status_codes`, and, like all backoff retries, only to `folio_get`, `login` and writes called with `idempotent=True`. A 503 without a `Retry-After` header is not retried unless you set `max_retries` (the sidecar codes under **Writes** below are the one exception). Set `retry_after_retries=0` (or `FOLIOCLIENT_RETRY_AFTER_RETRIES=0`) to turn this off.
 
