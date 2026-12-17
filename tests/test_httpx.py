@@ -1226,6 +1226,39 @@ def test_streaming_403_is_not_retried(tmp_path):
             gen.send(DummyResponse(status_code=403))
 
 
+def test_streaming_403_with_replay_off_does_not_log_the_replay_warning(caplog):
+    """With retry_forbidden=False nothing would be replayed, so the warning would mislead."""
+    params = make_params(retry_forbidden=False)
+    resp = DummyResponse(cookies={"folioAccessToken": "t", "folioRefreshToken": "r"})
+
+    with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
+        fa = FolioAuth(params)
+        req = httpx2.Request("POST", "https//folio/x", content=_generator_body())
+        gen = fa.sync_auth_flow(req)
+        next(gen)
+        response = DummyResponse(status_code=403)
+        with caplog.at_level("WARNING", logger="folioclient._httpx"):
+            with pytest.raises(StopIteration):
+                gen.send(response)
+    assert not [r for r in caplog.records if "replay" in r.getMessage().lower()]
+
+
+def test_streaming_403_with_replay_on_still_logs_the_warning(caplog):
+    params = make_params()
+    resp = DummyResponse(cookies={"folioAccessToken": "t", "folioRefreshToken": "r"})
+
+    with httpx_client_patcher(lambda *a, **k: DummyClient(resp)):
+        fa = FolioAuth(params)
+        req = httpx2.Request("POST", "https//folio/x", content=_generator_body())
+        gen = fa.sync_auth_flow(req)
+        next(gen)
+        response = DummyResponse(status_code=403)
+        with caplog.at_level("WARNING", logger="folioclient._httpx"):
+            with pytest.raises(StopIteration):
+                gen.send(response)
+    assert [r for r in caplog.records if "replay" in r.getMessage().lower()]
+
+
 def test_streaming_401_still_refreshes_the_token(tmp_path):
     """We cannot retry a consumed stream, but the rejected token must still be replaced.
 

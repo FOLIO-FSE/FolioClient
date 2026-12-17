@@ -20,9 +20,11 @@ import logging
 import math
 import os
 import random
+import sys
 import time
 import warnings
 from dataclasses import dataclass
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from functools import wraps
 from typing import Any, Awaitable, Callable, Collection, ParamSpec, TypeVar, overload
@@ -92,6 +94,12 @@ _REMOVED_ENV_VARS = (
     "AUTH_ERROR_RETRY_DELAY",
     "AUTH_ERROR_RETRY_FACTOR",
 )
+# 1.x un-prefixed server-error names and their 2.0 replacements.
+_RENAMED_ENV_VARS = {
+    "SERVER_ERROR_RETRIES_MAX": "FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES",
+    "SERVER_ERROR_RETRY_DELAY": "FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY",
+    "SERVER_ERROR_RETRY_FACTOR": "FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR",
+}
 
 
 def _warn_removed_env_vars() -> None:
@@ -99,18 +107,35 @@ def _warn_removed_env_vars() -> None:
     for name in _REMOVED_ENV_VARS:
         if name not in os.environ:
             continue
-        if name.startswith("FOLIOCLIENT_") and "AUTH_ERROR" in name:
+        if "AUTH_ERROR" in name:
             advice = (
-                "Auth (401/403) retries are handled by FolioAuth and are no longer "
-                "configurable."
+                "Auth (401/403) retries are handled by FolioAuth and are no longer configurable."
             )
+        elif name in _RENAMED_ENV_VARS:
+            advice = f"Use {_RENAMED_ENV_VARS[name]} or a RetryPolicy instead."
         else:
-            advice = "Use the FOLIOCLIENT_-prefixed server error variables or RetryPolicy."
+            advice = "Use a RetryPolicy or the FOLIOCLIENT_*_SERVER_ERROR_* variables."
         warnings.warn(
             f"The {name} environment variable is no longer used as of folioclient 2.0. {advice}",
             DeprecationWarning,
-            stacklevel=3,
+            stacklevel=_stacklevel_outside_package(),
         )
+
+
+def _stacklevel_outside_package() -> int:
+    """``stacklevel`` that blames the first caller outside this package.
+
+    Python's default filters show a DeprecationWarning only when it is attributed to
+    ``__main__``, so it must point at the user's code, whether they called
+    ``RetryPolicy.from_env()`` or ``FolioClient(...)``.
+    """
+    package = os.path.dirname(os.path.abspath(__file__))
+    frame = sys._getframe(1)  # the function that is about to call warnings.warn
+    level = 1
+    while frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(package):
+        frame = frame.f_back
+        level += 1
+    return level
 
 
 def is_transient(
@@ -134,12 +159,17 @@ def _retry_after(exc: BaseException | None) -> float | None:
     if not value:
         return None
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
     except ValueError:
         try:
-            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+            when = parsedate_to_datetime(value)
         except (TypeError, ValueError):
             return None
+        if when.tzinfo is None:  # "-0000" means UTC with no local offset information
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = when.timestamp() - time.time()
+    # "inf" and "nan" parse as floats but are not valid delays.
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 def _not_forwarded(exc: BaseException | None) -> bool:
@@ -150,6 +180,53 @@ def _not_forwarded(exc: BaseException | None) -> bool:
         return exc.response.json()["errors"][0]["code"] in _NOT_FORWARDED_CODES
     except (ValueError, KeyError, IndexError, TypeError, httpx2.ResponseNotRead):
         return False
+
+
+def _check_count(name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, got {value!r}")
+    if value < 0:
+        raise ValueError(f"{name} cannot be negative, got {value}")
+
+
+def _check_valid_number(
+    name: str, value: object, *, minimum: float = 0.0, allow_inf: bool = False
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a number, got {value!r}")
+    if math.isnan(value) or (math.isinf(value) and not allow_inf):
+        raise ValueError(f"{name} must be a finite number, got {value}")
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum:g}, got {value}")
+
+
+def _parse_max_wait(raw: str) -> float:
+    return math.inf if raw.lower() in _UNLIMITED else float(raw)
+
+
+def _env_status_codes(default: frozenset[int]) -> frozenset[int]:
+    """``FOLIOCLIENT_RETRY_STATUS_CODES``: unset keeps the default, set but empty means none."""
+    raw = os.environ.get("FOLIOCLIENT_RETRY_STATUS_CODES")
+    if raw is None:
+        return default
+    try:
+        return frozenset(int(c) for c in raw.split(",") if c.strip())
+    except ValueError as e:
+        raise ValueError(
+            f"Invalid value for FOLIOCLIENT_RETRY_STATUS_CODES: {raw!r} "
+            "(expected comma-separated integers)"
+        ) from e
+
+
+def _env(name: str, parse: Callable[[str], Any], default: Any) -> Any:
+    """Parse environment variable ``name``, or return ``default`` if unset or empty."""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return parse(raw)
+    except ValueError as e:
+        raise ValueError(f"Invalid value for {name}: {raw!r}") from e
 
 
 @dataclass(frozen=True)
@@ -189,8 +266,12 @@ class RetryPolicy:
             raise ValueError(
                 f"status_codes cannot include {auth}: 401/403 are handled by FolioAuth"
             )
-        if self.retry_after_retries < 0:
-            raise ValueError("retry_after_retries cannot be negative")
+        _check_count("max_retries", self.max_retries)
+        _check_count("retry_after_retries", self.retry_after_retries)
+        _check_valid_number("initial_delay", self.initial_delay)
+        _check_valid_number("max_wait", self.max_wait, allow_inf=True)
+        _check_valid_number("jitter", self.jitter)
+        _check_valid_number("factor", self.factor, minimum=1.0)
         object.__setattr__(self, "status_codes", codes)
 
     @classmethod
@@ -200,30 +281,15 @@ class RetryPolicy:
         Emits a DeprecationWarning for each retry variable from 1.x that is set but ignored.
         """
         _warn_removed_env_vars()
-        raw_max = os.environ.get("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT")
-        if raw_max is None:
-            max_wait = cls.max_wait
-        elif raw_max.lower() in _UNLIMITED:
-            max_wait = math.inf
-        else:
-            max_wait = float(raw_max)
-        raw_codes = os.environ.get("FOLIOCLIENT_RETRY_STATUS_CODES")
-        status_codes = (
-            cls.status_codes
-            if raw_codes is None
-            else frozenset(int(c) for c in raw_codes.split(",") if c.strip())
-        )
         return cls(
-            max_retries=int(os.environ.get("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES") or 0),
-            initial_delay=float(
-                os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY") or cls.initial_delay
-            ),
-            factor=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR") or cls.factor),
-            max_wait=max_wait,
-            jitter=float(os.environ.get("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER") or cls.jitter),
-            status_codes=status_codes,
-            retry_after_retries=int(
-                os.environ.get("FOLIOCLIENT_RETRY_AFTER_RETRIES") or cls.retry_after_retries
+            max_retries=_env("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", int, 0),
+            initial_delay=_env("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", float, cls.initial_delay),
+            factor=_env("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR", float, cls.factor),
+            max_wait=_env("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", _parse_max_wait, cls.max_wait),
+            jitter=_env("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", float, cls.jitter),
+            status_codes=_env_status_codes(cls.status_codes),
+            retry_after_retries=_env(
+                "FOLIOCLIENT_RETRY_AFTER_RETRIES", int, cls.retry_after_retries
             ),
         )
 

@@ -239,11 +239,11 @@ class FolioAuth(httpx2.Auth):
                 )
 
         elif response.status_code == HTTPStatus.FORBIDDEN:
+            if not self._params.retry_forbidden:
+                return  # replay disabled for this client: the 403 goes back to the caller
             if not self._request_is_replayable(request):
                 logger.warning(self._UNREPLAYABLE_403_MESSAGE)
                 return
-            if not self._params.retry_forbidden:
-                return  # replay disabled for this client: the 403 goes back to the caller
             delay = self._forbidden_retry_delay()
             logger.debug("Received unexpected 403 Forbidden. Retrying once after %.3gs.", delay)
             if delay:
@@ -291,11 +291,11 @@ class FolioAuth(httpx2.Auth):
                 )
 
         elif response.status_code == HTTPStatus.FORBIDDEN:
+            if not self._params.retry_forbidden:
+                return  # replay disabled for this client: the 403 goes back to the caller
             if not self._request_is_replayable(request):
                 logger.warning(self._UNREPLAYABLE_403_MESSAGE)
                 return
-            if not self._params.retry_forbidden:
-                return  # replay disabled for this client: the 403 goes back to the caller
             delay = self._forbidden_retry_delay()
             logger.debug("Received unexpected 403 Forbidden. Retrying once after %.3gs.", delay)
             if delay:

@@ -12,7 +12,13 @@ from folioclient.exceptions import (
     FolioSystemUnavailableError,
     FolioTimeoutError,
 )
-from folioclient.retry import RetryPolicy, is_transient, retry_if_idempotent, retry_transient
+from folioclient.retry import (
+    RetryPolicy,
+    _retry_after,
+    is_transient,
+    retry_if_idempotent,
+    retry_transient,
+)
 
 
 def _status_error(code, headers=None):
@@ -612,3 +618,146 @@ def test_unflagged_write_does_not_retry_a_429_with_retry_after(sleep):
     with pytest.raises(httpx2.HTTPStatusError):
         obj.post()
     assert obj.calls == 1
+
+
+# --- Retry-After parsing ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan", "1e400", "Infinity"])
+def test_retry_after_ignores_non_finite_values(value):
+    assert _retry_after(_status_error(503, {"Retry-After": value})) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("7", 7.0), ("0", 0.0), ("-5", 0.0), ("2.5", 2.5), ("garbage", None), ("", None)],
+)
+def test_retry_after_seconds(value, expected):
+    assert _retry_after(_status_error(503, {"Retry-After": value})) == expected
+
+
+def test_retry_after_http_date_in_gmt_and_in_the_past():
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+
+    now = datetime.now(timezone.utc)
+    future = format_datetime(now + timedelta(seconds=120), usegmt=True)
+    past = format_datetime(now - timedelta(seconds=120), usegmt=True)
+    assert 100 < _retry_after(_status_error(503, {"Retry-After": future})) <= 121
+    assert _retry_after(_status_error(503, {"Retry-After": past})) == 0.0
+
+
+def test_retry_after_date_with_no_offset_is_utc_not_local_time(monkeypatch):
+    """A date ending in "-0000" parses as naive; it must not be read in the local zone."""
+    import time as time_module
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+
+    naive_utc = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=120)
+    value = format_datetime(naive_utc)
+    assert value.endswith("-0000")
+
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time_module.tzset()
+    try:
+        assert 100 < _retry_after(_status_error(503, {"Retry-After": value})) <= 121
+    finally:
+        monkeypatch.undo()
+        time_module.tzset()
+
+
+@patch("time.sleep")
+def test_non_finite_retry_after_does_not_stall_an_unlimited_policy(sleep):
+    policy = RetryPolicy(jitter=0, max_retries=1, initial_delay=2, max_wait=float("inf"))
+    obj = Flaky(_status_error(503, {"Retry-After": "inf"}), policy=policy)
+    assert obj.get() == "ok"
+    assert sleep.call_args[0][0] == 2
+
+
+# --- RetryPolicy validation ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "exc"),
+    [
+        ({"max_retries": -1}, ValueError),
+        ({"max_retries": "1"}, TypeError),
+        ({"max_retries": 1.5}, TypeError),
+        ({"max_retries": True}, TypeError),
+        ({"retry_after_retries": -1}, ValueError),
+        ({"initial_delay": -1}, ValueError),
+        ({"initial_delay": float("inf")}, ValueError),
+        ({"initial_delay": "5"}, TypeError),
+        ({"max_wait": -1}, ValueError),
+        ({"max_wait": float("nan")}, ValueError),
+        ({"jitter": -2}, ValueError),
+        ({"jitter": float("inf")}, ValueError),
+        ({"factor": 0.5}, ValueError),
+        ({"factor": None}, TypeError),
+    ],
+)
+def test_invalid_policy_values_are_rejected_at_construction(kwargs, exc):
+    name = next(iter(kwargs))
+    with pytest.raises(exc, match=name):
+        RetryPolicy(**kwargs)
+
+
+def test_valid_edge_values_are_accepted():
+    RetryPolicy(max_retries=0, initial_delay=0, factor=1, jitter=0, max_wait=float("inf"))
+    RetryPolicy(initial_delay=2, max_wait=60, jitter=1)  # ints are fine for float fields
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "abc"),
+        ("FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY", "five"),
+        ("FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR", "x"),
+        ("FOLIOCLIENT_SERVER_ERROR_MAX_WAIT", "soon"),
+        ("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "?"),
+        ("FOLIOCLIENT_RETRY_AFTER_RETRIES", "1.5"),
+        ("FOLIOCLIENT_RETRY_STATUS_CODES", "502;503"),
+    ],
+)
+def test_unparsable_env_values_name_the_variable(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        RetryPolicy.from_env()
+
+
+def test_out_of_range_env_values_are_rejected(monkeypatch):
+    monkeypatch.setenv("FOLIOCLIENT_SERVER_ERROR_RETRY_JITTER", "-1")
+    with pytest.raises(ValueError, match="jitter"):
+        RetryPolicy.from_env()
+
+
+# --- deprecation warning placement and advice ----------------------------------------
+
+
+def test_removed_env_var_warning_points_at_the_caller(monkeypatch):
+    import warnings
+
+    monkeypatch.setenv("SERVER_ERROR_RETRY_DELAY", "3")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        RetryPolicy.from_env()
+    assert [w.filename for w in caught] == [__file__]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("SERVER_ERROR_RETRIES_MAX", "FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES"),
+        ("SERVER_ERROR_RETRY_DELAY", "FOLIOCLIENT_SERVER_ERROR_RETRY_DELAY"),
+        ("SERVER_ERROR_RETRY_FACTOR", "FOLIOCLIENT_SERVER_ERROR_RETRY_FACTOR"),
+        ("AUTH_ERROR_RETRIES_MAX", "handled by FolioAuth"),
+        ("AUTH_ERROR_RETRY_DELAY", "handled by FolioAuth"),
+        ("AUTH_ERROR_RETRY_FACTOR", "handled by FolioAuth"),
+        ("FOLIOCLIENT_AUTH_ERROR_MAX_WAIT", "handled by FolioAuth"),
+    ],
+)
+def test_removed_env_var_advice(monkeypatch, name, expected):
+    monkeypatch.setenv(name, "3")
+    with pytest.warns(DeprecationWarning, match=name) as caught:
+        RetryPolicy.from_env()
+    assert expected in str(caught[0].message)
