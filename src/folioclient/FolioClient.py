@@ -451,8 +451,8 @@ class FolioClient:
                 self.httpx_client.close()
             self._cleanup_folio_parameters()
             self._cleanup_folio_auth()
-        except Exception as e:
-            logger.error(f"Error during async exit cleanup: {e}")
+        except Exception:
+            logger.exception("Error during async exit cleanup")
         self.is_closed = True
 
     def _cleanup_folio_auth(self):
@@ -2498,7 +2498,7 @@ class FolioClient:
         fix_refs = _RAML_UTIL_REF_RE.sub(lambda _: RAML_UTIL_URL, schema_response.text)
         if schema_url.endswith("yaml"):
             return to_json_schema(yaml.safe_load(fix_refs))
-        elif schema_url.endswith("json") or schema_url.endswith("schema"):
+        elif schema_url.endswith(("json", "schema")):
             return json.loads(fix_refs)
         else:
             raise ValueError(f"Unknown file ending in {schema_url}")

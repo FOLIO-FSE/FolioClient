@@ -191,8 +191,9 @@ def test_sync_auth_flow_refresh_success(monkeypatch):
         assert yielded is req
         yielded_after = gen.send(DummyResponse(status_code=401))
         assert yielded_after is req
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopIteration):
-            gen.send(DummyResponse(status_code=200))
+            gen.send(final_response)
 
 
 def test_sync_auth_flow_refresh_still_unauthorized(monkeypatch):
@@ -217,8 +218,9 @@ def test_sync_auth_flow_refresh_still_unauthorized(monkeypatch):
         gen = fa.sync_auth_flow(req)
         next(gen)
         gen.send(DummyResponse(status_code=401))
+        final_response = DummyResponse(status_code=401)
         with pytest.raises(httpx2.HTTPStatusError):
-            gen.send(DummyResponse(status_code=401))
+            gen.send(final_response)
 
 
 @pytest.mark.asyncio
@@ -254,8 +256,9 @@ async def test_async_auth_flow_refresh_success(monkeypatch):
         assert first is req
         second = await agen.asend(DummyResponse(status_code=401))
         assert second is req
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopAsyncIteration):
-            await agen.asend(DummyResponse(status_code=200))
+            await agen.asend(final_response)
 
 
 def test_set_auth_cookies_clears_only_folio_cookies(monkeypatch):
@@ -347,8 +350,9 @@ def test_sync_401_skips_reauth_when_token_replaced_concurrently(monkeypatch):
         fa._do_sync_auth = lambda: (_ for _ in ()).throw(RuntimeError("should not refresh"))
         yielded = gen.send(DummyResponse(status_code=401))
         assert yielded is req
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopIteration):
-            gen.send(DummyResponse(status_code=200))
+            gen.send(final_response)
 
 
 def test_sync_401_reauths_even_when_token_looks_valid(monkeypatch):
@@ -444,8 +448,9 @@ async def test_async_401_skips_reauth_when_token_replaced_concurrently(monkeypat
         fa._do_async_auth = should_not_call
         second = await agen.asend(DummyResponse(status_code=401))
         assert second is req
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopAsyncIteration):
-            await agen.asend(DummyResponse(status_code=200))
+            await agen.asend(final_response)
 
 
 @pytest.mark.asyncio
@@ -565,8 +570,9 @@ async def test_async_auth_flow_refresh_still_unauthorized(monkeypatch):
         agen = fa.async_auth_flow(req)
         await agen.__anext__()
         await agen.asend(DummyResponse(status_code=401))
+        final_response = DummyResponse(status_code=401)
         with pytest.raises(httpx2.HTTPStatusError):
-            await agen.asend(DummyResponse(status_code=401))
+            await agen.asend(final_response)
 
 
 def test_folio_refresh_token_refreshes_when_expired(monkeypatch):
@@ -603,8 +609,9 @@ def test_sync_auth_flow_403_retry_success(monkeypatch):
         yielded = gen.send(DummyResponse(status_code=403))
         assert yielded is req
         # Retry succeeds with 200
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopIteration):
-            gen.send(DummyResponse(status_code=200))
+            gen.send(final_response)
 
 
 def test_sync_auth_flow_403_retry_still_forbidden(monkeypatch):
@@ -624,8 +631,9 @@ def test_sync_auth_flow_403_retry_still_forbidden(monkeypatch):
         # First response is 403 — triggers retry
         gen.send(DummyResponse(status_code=403))
         # Retry also returns 403 — should raise
+        final_response = DummyResponse(status_code=403)
         with pytest.raises(httpx2.HTTPStatusError):
-            gen.send(DummyResponse(status_code=403))
+            gen.send(final_response)
 
 
 @pytest.mark.asyncio
@@ -651,8 +659,9 @@ async def test_async_auth_flow_403_retry_success(monkeypatch):
         yielded = await agen.asend(DummyResponse(status_code=403))
         assert yielded is req
         # Retry succeeds with 200
+        final_response = DummyResponse(status_code=200)
         with pytest.raises(StopAsyncIteration):
-            await agen.asend(DummyResponse(status_code=200))
+            await agen.asend(final_response)
 
 
 @pytest.mark.asyncio
@@ -676,8 +685,9 @@ async def test_async_auth_flow_403_retry_still_forbidden(monkeypatch):
         # First response is 403 — triggers retry
         await agen.asend(DummyResponse(status_code=403))
         # Retry also returns 403 — should raise
+        final_response = DummyResponse(status_code=403)
         with pytest.raises(httpx2.HTTPStatusError):
-            await agen.asend(DummyResponse(status_code=403))
+            await agen.asend(final_response)
 
 
 # --- Token expiration parsing ---------------------------------------------------
