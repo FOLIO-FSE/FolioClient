@@ -354,78 +354,8 @@ class TestHandleRemoteProtocolErrorDecorator:
         result = test_method(client)
         assert result == "success"
 
-    def test_sync_method_handles_remote_protocol_error(self):
-        """Test that sync methods handle RemoteProtocolError and retry"""
-        client = MockFolioClient()
-        call_count = 0
-        
-        @handle_remote_protocol_error
-        def test_method(self):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise httpx.RemoteProtocolError("Connection failed")
-            return "success after retry"
-        
-        # Mock the get_folio_http_client method to return a new client
-        mock_new_client = Mock()
-        mock_new_client.is_closed = False
-        client.get_folio_http_client = Mock(return_value=mock_new_client)
-        
-        # Set up existing client
-        mock_existing_client = Mock()
-        mock_existing_client.is_closed = False
-        client.httpx_client = mock_existing_client
 
-        result = test_method(client)
-        
-        # Should succeed after retry
-        assert result == "success after retry"
-        assert call_count == 2
-        
-        # Should have closed old client and created new one
-        mock_existing_client.close.assert_called_once()
-        client.get_folio_http_client.assert_called_once()
 
-    def test_sync_method_client_already_closed(self):
-        """Test sync method when client is already closed"""
-        client = MockFolioClient()
-        client.httpx_client.is_closed = True
-        
-        # Mock the get_folio_http_client method
-        mock_new_client = Mock()
-        mock_new_client.is_closed = False  
-        client.get_folio_http_client = Mock(return_value=mock_new_client)
-
-        @handle_remote_protocol_error
-        def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
-
-        with pytest.raises(httpx.RemoteProtocolError):
-            test_method(client)
-        
-        # Should create new client even when existing client is closed
-        client.get_folio_http_client.assert_called_once()
-
-    def test_sync_method_no_existing_client(self):
-        """Test sync method when no existing client"""
-        client = MockFolioClient()
-        client.httpx_client = None
-        
-        # Mock the get_folio_http_client method
-        mock_new_client = Mock()
-        mock_new_client.is_closed = False
-        client.get_folio_http_client = Mock(return_value=mock_new_client)
-
-        @handle_remote_protocol_error
-        def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
-
-        with pytest.raises(httpx.RemoteProtocolError):
-            test_method(client)
-        
-        # Should create new client
-        client.get_folio_http_client.assert_called_once()
     
     @pytest.mark.asyncio
     async def test_async_method_success_no_error(self):
@@ -439,82 +369,8 @@ class TestHandleRemoteProtocolErrorDecorator:
         result = await test_method(client)
         assert result == "async success"
 
-    @pytest.mark.asyncio
-    async def test_async_method_handles_remote_protocol_error(self):
-        """Test that async methods handle RemoteProtocolError and retry"""
-        client = MockFolioClient()
-        call_count = 0
-        
-        @handle_remote_protocol_error
-        async def test_method(self):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise httpx.RemoteProtocolError("Async connection failed")
-            return "async success after retry"
-        
-        # Mock the get_folio_http_client_async method to return a new async client
-        mock_new_async_client = AsyncMock()
-        mock_new_async_client.is_closed = False
-        client.get_folio_http_client_async = Mock(return_value=mock_new_async_client)
-        
-        # Set up existing async client
-        mock_existing_async_client = AsyncMock()
-        mock_existing_async_client.is_closed = False
-        client.async_httpx_client = mock_existing_async_client
-
-        result = await test_method(client)
-        
-        # Should succeed after retry
-        assert result == "async success after retry"
-        assert call_count == 2
-        
-        # Should have closed old client and created new one
-        mock_existing_async_client.aclose.assert_called_once()
-        client.get_folio_http_client_async.assert_called_once()
     
-    @pytest.mark.asyncio
-    async def test_async_method_no_async_client_attribute(self):
-        """Test async method when async_httpx_client attribute doesn't exist"""
-        client = MockFolioClient()
-        delattr(client, 'async_httpx_client')
-        
-        # Mock the get_folio_http_client_async method
-        mock_new_async_client = AsyncMock()
-        mock_new_async_client.is_closed = False
-        client.get_folio_http_client_async = Mock(return_value=mock_new_async_client)
 
-        @handle_remote_protocol_error
-        async def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
-
-        with pytest.raises(httpx.RemoteProtocolError):
-            await test_method(client)
-        
-        # Should create new client even without existing attribute
-        client.get_folio_http_client_async.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_async_method_client_already_closed(self):
-        """Test async method when client is already closed"""
-        client = MockFolioClient()
-        client.async_httpx_client.is_closed = True
-        
-        # Mock the get_folio_http_client_async method
-        mock_new_async_client = AsyncMock()
-        mock_new_async_client.is_closed = False
-        client.get_folio_http_client_async = Mock(return_value=mock_new_async_client)
-        
-        @handle_remote_protocol_error
-        async def test_method(self):
-            raise httpx.RemoteProtocolError("Connection failed")
-        
-        with pytest.raises(httpx.RemoteProtocolError):
-            await test_method(client)
-        
-        # Should not try to close already closed client, but should create new one
-        client.async_httpx_client.aclose.assert_not_called()
-        client.get_folio_http_client_async.assert_called_once()
 
     def test_other_exceptions_not_caught_sync(self):
         """Test that other exceptions are not caught by sync decorator"""
@@ -599,48 +455,7 @@ class TestHandleRemoteProtocolErrorDecorator:
         result = await test_method(client, "x", "y", kwarg1="z")
         assert result == "x-y-z"
 
-    def test_logging_on_error_sync(self):
-        """Test that logging occurs when error is handled in sync method"""
-        client = MockFolioClient()
-        
-        # Mock the get_folio_http_client method
-        mock_new_client = Mock()
-        mock_new_client.is_closed = False
-        client.get_folio_http_client = Mock(return_value=mock_new_client)
-        
-        @handle_remote_protocol_error
-        def test_method(self):
-            raise httpx.RemoteProtocolError("Test error")
-        
-        with patch('folioclient.decorators.logging.warning') as mock_log:
-            with pytest.raises(httpx.RemoteProtocolError):
-                test_method(client)
-            
-            mock_log.assert_called_once_with(
-                "Caught httpx.RemoteProtocolError. Recreate httpx.Client and retry."
-            )
 
-    @pytest.mark.asyncio
-    async def test_logging_on_error_async(self):
-        """Test that logging occurs when error is handled in async method"""
-        client = MockFolioClient()
-        
-        # Mock the get_folio_http_client_async method
-        mock_new_async_client = AsyncMock()
-        mock_new_async_client.is_closed = False
-        client.get_folio_http_client_async = Mock(return_value=mock_new_async_client)
-        
-        @handle_remote_protocol_error
-        async def test_method(self):
-            raise httpx.RemoteProtocolError("Test error")
-        
-        with patch('folioclient.decorators.logging.warning') as mock_log:
-            with pytest.raises(httpx.RemoteProtocolError):
-                await test_method(client)
-            
-            mock_log.assert_called_once_with(
-                "Caught httpx.RemoteProtocolError. Recreate httpx.AsyncClient and retry."
-            )
 
 
 def test_should_retry_server_error_and_auth():
@@ -1009,63 +824,8 @@ def test_auth_refresh_callback_missing_login_is_safe(monkeypatch):
     assert res == "ok"
 
 
-def test_handle_remote_protocol_error_missing_client_attr_sync():
-    class FakeClient:
-        def __init__(self, name):
-            self.name = name
-            self.is_closed = False
-
-        def close(self):
-            self.is_closed = True
-
-    class C:
-        def __init__(self):
-            pass
-
-        def get_folio_http_client(self):
-            return FakeClient("new")
-
-        @handle_remote_protocol_error
-        def call(self):
-            if not hasattr(self, "_called"):
-                self._called = True
-                raise httpx.RemoteProtocolError("rp")
-            return "ok"
-
-    c = C()
-    res = c.call()
-    assert res == "ok"
-    assert isinstance(c.httpx_client, FakeClient)
 
 
-def test_handle_remote_protocol_error_closed_client_sync():
-    class FakeClient:
-        def __init__(self, name):
-            self.name = name
-            self.is_closed = True
-
-        def close(self):
-            self.is_closed = True
-
-    class C:
-        def __init__(self):
-            self.httpx_client = FakeClient("old")
-
-        def get_folio_http_client(self):
-            return FakeClient("new")
-
-        @handle_remote_protocol_error
-        def call(self):
-            if not hasattr(self, "_called"):
-                self._called = True
-                raise httpx.RemoteProtocolError("rp")
-            return "ok"
-
-    c = C()
-    res = c.call()
-    assert res == "ok"
-    assert isinstance(c.httpx_client, FakeClient)
-    assert c.httpx_client.name == "new"
 
 
 def test_get_server_retry_config_numeric_max_wait(monkeypatch):
@@ -1177,65 +937,8 @@ async def test_use_client_session_with_generator_closed_raises_async():
             pass
 
 
-@pytest.mark.asyncio
-async def test_handle_remote_protocol_error_missing_client_attr_async():
-    class FakeAsyncClient:
-        def __init__(self, name):
-            self.name = name
-            self.is_closed = False
-
-        async def aclose(self):
-            self.is_closed = True
-
-    class C:
-        def __init__(self):
-            pass
-
-        def get_folio_http_client_async(self):
-            return FakeAsyncClient("new")
-
-        @handle_remote_protocol_error
-        async def call(self):
-            if not hasattr(self, "_called"):
-                self._called = True
-                raise httpx.RemoteProtocolError("rp")
-            return "ok"
-
-    c = C()
-    res = await c.call()
-    assert res == "ok"
-    assert isinstance(c.async_httpx_client, FakeAsyncClient)
 
 
-@pytest.mark.asyncio
-async def test_handle_remote_protocol_error_closed_client_async():
-    class FakeAsyncClient:
-        def __init__(self, name, closed=False):
-            self.name = name
-            self.is_closed = closed
-
-        async def aclose(self):
-            self.is_closed = True
-
-    class C:
-        def __init__(self):
-            self.async_httpx_client = FakeAsyncClient("old", closed=True)
-
-        def get_folio_http_client_async(self):
-            return FakeAsyncClient("new")
-
-        @handle_remote_protocol_error
-        async def call(self):
-            if not hasattr(self, "_called"):
-                self._called = True
-                raise httpx.RemoteProtocolError("rp")
-            return "ok"
-
-    c = C()
-    res = await c.call()
-    assert res == "ok"
-    assert isinstance(c.async_httpx_client, FakeAsyncClient)
-    assert c.async_httpx_client.name == "new"
 
 
 def test_server_retry_decorator_retries_on_connect_error(monkeypatch):
@@ -1300,36 +1003,6 @@ def test_folio_retry_all_errors_combined(monkeypatch):
     assert combo() == "ok"
 
 
-def test_handle_remote_protocol_error_recreates_client_sync():
-    class FakeClient:
-        def __init__(self, name):
-            self.name = name
-            self.closed = False
-            self.is_closed = False
-
-        def close(self):
-            self.closed = True
-            self.is_closed = True
-
-    class C:
-        def __init__(self):
-            self.httpx_client = FakeClient("a")
-
-        def get_folio_http_client(self):
-            return FakeClient("new")
-
-        @handle_remote_protocol_error
-        def call(self):
-            if not hasattr(self, "_called"):
-                self._called = True
-                raise httpx.RemoteProtocolError("rp")
-            return "ok"
-
-    c = C()
-    res = c.call()
-    assert res == "ok"
-    assert isinstance(c.httpx_client, FakeClient)
-    assert c.httpx_client.name == "new"
 
 
 def test_use_client_session_raises_when_closed():
@@ -1548,3 +1221,185 @@ def test_get_auth_retry_config_numeric_and_none(monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_AUTH_ERROR_MAX_WAIT", "inf")
     cfg2 = get_auth_retry_config()
     assert "stop" in cfg2 and "wait" in cfg2
+
+
+class TestRemoteProtocolErrorRecovery:
+    """A dropped pooled connection is retried once on the same client, then on a rebuilt one."""
+
+    @staticmethod
+    def _client():
+        client = MockFolioClient()
+        client.get_folio_http_client = Mock(side_effect=lambda: Mock(is_closed=False))
+        client.get_folio_http_client_async = Mock(side_effect=lambda: AsyncMock(is_closed=False))
+        return client
+
+    @staticmethod
+    def _flaky(failures, *, is_async=False, **sig):
+        calls = {"n": 0}
+
+        def body(self, **kwargs):
+            calls["n"] += 1
+            if calls["n"] <= failures:
+                raise httpx.RemoteProtocolError("Server disconnected")
+            return "ok"
+
+        if is_async:
+
+            async def method(self, **kwargs):
+                return body(self, **kwargs)
+
+        else:
+
+            def method(self, **kwargs):
+                return body(self, **kwargs)
+
+        return method, calls
+
+    def test_first_failure_retries_on_the_same_client_without_closing_it(self):
+        client = self._client()
+        original = client.httpx_client
+        method, calls = self._flaky(1)
+
+        assert handle_remote_protocol_error(method)(client) == "ok"
+
+        assert calls["n"] == 2
+        assert client.httpx_client is original
+        original.close.assert_not_called()
+        client.get_folio_http_client.assert_not_called()
+
+    def test_second_failure_rebuilds_the_client_without_closing_the_old_one(self):
+        client = self._client()
+        original = client.httpx_client
+        method, calls = self._flaky(2)
+
+        assert handle_remote_protocol_error(method)(client) == "ok"
+
+        assert calls["n"] == 3
+        assert client.httpx_client is not original
+        client.get_folio_http_client.assert_called_once()
+        original.close.assert_not_called()  # others may still be using it
+        assert client.__dict__["_retired_http_clients"] == [original]
+
+    def test_a_third_failure_is_raised(self):
+        client = self._client()
+        method, calls = self._flaky(3)
+        with pytest.raises(httpx.RemoteProtocolError):
+            handle_remote_protocol_error(method)(client)
+        assert calls["n"] == 3
+
+    def test_no_persistent_client_means_no_rebuild(self):
+        """The retry already uses a fresh temporary client, so nothing is left behind."""
+        for existing in (None, Mock(is_closed=True)):
+            client = self._client()
+            client.httpx_client = existing
+            method, calls = self._flaky(2)
+
+            assert handle_remote_protocol_error(method)(client) == "ok"
+
+            client.get_folio_http_client.assert_not_called()
+            assert client.httpx_client is existing
+            assert "_retired_http_clients" not in client.__dict__
+
+    def test_rebuild_is_skipped_if_another_call_already_replaced_the_client(self):
+        client = self._client()
+        replacement = Mock(is_closed=False)
+        calls = {"n": 0}
+
+        def method(self):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                self.httpx_client = replacement  # another thread rebuilt it meanwhile
+            if calls["n"] <= 2:
+                raise httpx.RemoteProtocolError("dropped")
+            return "ok"
+
+        assert handle_remote_protocol_error(method)(client) == "ok"
+        assert client.httpx_client is replacement
+        client.get_folio_http_client.assert_not_called()
+
+    def test_concurrent_failures_rebuild_only_once(self):
+        import threading
+
+        client = self._client()
+        barrier = threading.Barrier(8)
+        lock = threading.Lock()
+        state = {"calls": 0}
+
+        def flaky(self):
+            with lock:
+                state["calls"] += 1
+                n = state["calls"]
+            if n <= 8:
+                barrier.wait(timeout=5)  # all eight fail on the shared client together
+            if n <= 16:
+                raise httpx.RemoteProtocolError("dropped")
+            return "ok"
+
+        wrapped = handle_remote_protocol_error(flaky)
+        results = []
+
+        def run():
+            try:
+                results.append(wrapped(client))
+            except httpx.RemoteProtocolError as e:
+                results.append(e)
+
+        threads = [threading.Thread(target=run) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        assert len(results) == 8
+        assert client.get_folio_http_client.call_count == 1
+        assert len(client.__dict__["_retired_http_clients"]) == 1
+
+
+
+
+    @pytest.mark.asyncio
+    async def test_async_first_failure_retries_on_the_same_client(self):
+        client = self._client()
+        original = client.async_httpx_client
+        method, calls = self._flaky(1, is_async=True)
+
+        assert await handle_remote_protocol_error(method)(client) == "ok"
+
+        assert calls["n"] == 2
+        assert client.async_httpx_client is original
+        original.aclose.assert_not_called()
+        client.get_folio_http_client_async.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_async_second_failure_rebuilds_without_closing(self):
+        client = self._client()
+        original = client.async_httpx_client
+        method, calls = self._flaky(2, is_async=True)
+
+        assert await handle_remote_protocol_error(method)(client) == "ok"
+
+        assert client.async_httpx_client is not original
+        original.aclose.assert_not_called()
+        assert client.__dict__["_retired_http_clients"] == [original]
+
+    @pytest.mark.asyncio
+    async def test_async_no_persistent_client_means_no_rebuild(self):
+        client = self._client()
+        client.async_httpx_client = None
+        method, calls = self._flaky(2, is_async=True)
+
+        assert await handle_remote_protocol_error(method)(client) == "ok"
+        client.get_folio_http_client_async.assert_not_called()
+        assert client.async_httpx_client is None
+
+
+    def test_logging(self):
+        client = self._client()
+        method, _ = self._flaky(2)
+        with patch("folioclient.decorators.logging.warning") as log:
+            handle_remote_protocol_error(method)(client)
+        messages = [c.args[0] for c in log.call_args_list]
+        assert messages == [
+            "Caught httpx.RemoteProtocolError. Retrying on a new connection.",
+            "httpx.RemoteProtocolError again. Recreated httpx.Client.",
+        ]

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Fixed
+- A `RemoteProtocolError` (a pooled connection the server dropped) no longer closes the shared client under other threads or tasks. The request is retried once on the same client, since the pool discards the broken connection, and the client is rebuilt only if that fails too (once, under a lock, without closing the old client until the `FolioClient` is closed). Previously, since 1.1.2 made the async rebuild take effect, concurrent calls on a shared client failed with `ReadError` or `Bad file descriptor`, and an async client used without `async with` was left bound to a closed event loop.
+
 ## v1.1.3
 
 ### Fixed

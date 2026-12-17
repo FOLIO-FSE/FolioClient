@@ -21,6 +21,7 @@ from folioclient.cached_property import cached_property
 from folioclient.decorators import (
     folio_retry_on_auth_error,
     folio_retry_on_server_error,
+    RETIRED_CLIENTS,
     handle_remote_protocol_error,
     use_client_session,
     use_client_session_with_generator,
@@ -347,9 +348,32 @@ class FolioClient:
             logger.debug("No active Client session found, skipping logout.")
         if hasattr(self, "httpx_client") and self.httpx_client and not self.httpx_client.is_closed:
             self.httpx_client.close()
+        self._close_retired_clients()
         self._cleanup_folio_parameters()
         self._cleanup_folio_auth()
         self.is_closed = True
+
+    def _close_retired_clients(self) -> None:
+        """Close HTTP clients replaced after a dropped connection (see decorators)."""
+        for client in self.__dict__.pop(RETIRED_CLIENTS, []):
+            if client.is_closed or isinstance(client, httpx.AsyncClient):
+                continue  # an async client cannot be closed from sync code; GC reclaims it
+            try:
+                client.close()
+            except Exception as e:  # pragma: no cover - best effort
+                logger.debug(f"Error closing a retired client: {e}")
+
+    async def _aclose_retired_clients(self) -> None:
+        for client in self.__dict__.pop(RETIRED_CLIENTS, []):
+            if client.is_closed:
+                continue
+            try:
+                if isinstance(client, httpx.AsyncClient):
+                    await client.aclose()
+                else:
+                    client.close()
+            except Exception as e:  # pragma: no cover - best effort
+                logger.debug(f"Error closing a retired client: {e}")
 
     def _logout_response_handler(self, logout):
         """Private method to handle logout response exceptions"""
@@ -409,6 +433,7 @@ class FolioClient:
             and not self.async_httpx_client.is_closed
         ):
             await self.async_httpx_client.aclose()
+        await self._aclose_retired_clients()
         try:
             if (
                 hasattr(self, "httpx_client")
