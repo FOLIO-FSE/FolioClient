@@ -329,7 +329,7 @@ except FolioAuthenticationError:
 Retries are handled in three separate places:
 
 - **Authentication** (`FolioAuth`): a 401 refreshes the token and replays the request once; a 403 (often a masked transient error from FOLIO's Keycloak integration) is replayed once after a short delay (`FOLIOCLIENT_FORBIDDEN_RETRY_DELAY`, default 1s).
-- **Stale connections**: a `RemoteProtocolError` recreates the HTTP client and retries once, immediately.
+- **Stale connections**: a `RemoteProtocolError` (a pooled connection the server closed) is retried once, immediately, on the same client; if that fails too, the client is rebuilt for one last try. Writes are replayed this way only with `idempotent=True`.
 - **Transient failures** (opt-in, powered by **tenacity**): connection errors, timeouts, and 429/502/503/504 responses are retried with exponential backoff. A `Retry-After` header on a 429/503 is honored (capped by the max wait), and such a response is retried up to `retry_after_retries` times (default 5) even when `max_retries` is 0, so a long-running job rides out a sidecar restart. Writes are retried this way only when the 503 body shows the sidecar never forwarded the request, or with `idempotent=True`. Applies to `login`/`async_login` and `folio_get`/`folio_get_async`. Writes (`folio_post`, `folio_put`, `folio_delete`, and their async versions) are retried only when you pass `idempotent=True` for a call that is safe to repeat.
 
 Configure the backoff with a `RetryPolicy`, per client:

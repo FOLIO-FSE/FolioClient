@@ -191,7 +191,7 @@ The per-attempt `DEBUG` message from 1.x ("Finished call to ... this was the 1st
 
 ### Bug fixes
 
-- The async client is correctly recreated after a `RemoteProtocolError` (also fixed in 1.1.2)
+- A `RemoteProtocolError` (dropped connection) is now retried once on the same client, and the client is rebuilt only if that fails too, without closing it under other requests. Unflagged writes are no longer replayed. (The async client attribute fix was also in 1.1.2.)
 - Connection errors and timeouts are retried by `folio_get` and `login` when retries are enabled.
 
 ## Upgrading from 0.x to 1.0

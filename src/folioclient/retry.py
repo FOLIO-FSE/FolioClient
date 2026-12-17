@@ -5,7 +5,8 @@ Retrying is split by concern:
 * ``FolioAuth`` (``_httpx.py``) owns 401 refresh and the 403 replay, because it can see
   and replay the request itself.
 * ``handle_remote_protocol_error`` (``decorators.py``) owns stale keep-alive
-  connections: one immediate retry on a rebuilt client, regardless of policy.
+  connections: one immediate retry on the same client (then a rebuilt one), regardless of
+  policy; writes only with ``idempotent=True``.
 * This module owns backoff retries of transient failures (connection problems,
   timeouts, 429/502/503/504). It is opt-in (``max_retries`` defaults to 0), with one
   exception: a response that carries ``Retry-After`` is the server asking for a retry, so
