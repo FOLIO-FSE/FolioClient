@@ -175,6 +175,18 @@ def test_folio_get_does_not_retry_503_without_retry_after_by_default(sleep, make
     sleep.assert_not_called()
 
 
+def test_removed_env_var_warning_points_at_the_folioclient_call(make_client, monkeypatch):
+    import warnings
+
+    monkeypatch.setenv("SERVER_ERROR_RETRIES_MAX", "3")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        make_client(Script())
+    assert [w.filename for w in caught if issubclass(w.category, DeprecationWarning)] == [
+        __file__
+    ]
+
+
 @patch("time.sleep")
 def test_policy_comes_from_env_when_not_passed(sleep, make_client, monkeypatch):
     monkeypatch.setenv("FOLIOCLIENT_MAX_SERVER_ERROR_RETRIES", "1")
