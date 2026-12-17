@@ -110,6 +110,7 @@ poetry.lock
 
 # uv
 *.lock
+!uv.lock
 pylock.toml
 
 # Sandbox files

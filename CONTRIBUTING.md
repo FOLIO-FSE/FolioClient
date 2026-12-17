@@ -52,6 +52,12 @@ uv sync --all-groups
 uv sync --extra orjson
 ```
 
+### Dependencies and the lock file
+
+`uv.lock` is committed, and CI runs `uv run --locked`, so every run uses the exact versions in the lock and fails if the lock is out of date. When you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.lock` in the same change. `uv lock --check` tells you whether it is current.
+
+The lock only affects development and CI. Users who `pip install folioclient` get whatever versions satisfy the ranges in `pyproject.toml`, so keep those ranges accurate. A scheduled workflow (`test-latest-dependencies.yml`, Mondays and Thursdays) resolves the newest allowed versions with `uv lock --upgrade` and runs the lint and tests against them, so a breaking upstream release shows up as a failed run rather than in a user's environment. Run it by hand from the Actions tab if you want to check sooner.
+
 ### Environment Setup
 
 1. **Set up environment variables** (if testing against a FOLIO system):
@@ -217,12 +223,17 @@ uv run ruff format --check
 
 ### Type Checking
 
-We use **mypy** for static type checking:
+We prefer **ty** or **pyrefly** for static type checking. Both are in the dev dependency group:
 
 ```bash
-# Run type checking
-uv run mypy src/folioclient --ignore-missing-imports
+# Run type checking with ty
+uv run ty check src
+
+# or with pyrefly
+uv run pyrefly check src
 ```
+
+Neither runs in CI yet, so run one before opening a PR, and avoid adding new diagnostics. `ty` currently reports a handful of existing warnings (unused `type: ignore` comments and always-truthy token checks).
 
 ### Code Style Guidelines
 
@@ -376,12 +387,16 @@ We follow [Semantic Versioning](https://semver.org/):
 
 ### Release Checklist
 
-1. Update version in `pyproject.toml`
+1. Update version in `pyproject.toml`, then run `uv lock` and commit `uv.lock` (the lock records the project version, so CI's `--locked` fails without it)
 2. Update `CHANGELOG.md`
 3. Run full test suite, including integration tests
-4. Create release tag in GitHub
+4. Open a release PR (the default branch is protected) and merge it
+5. Create release tag in GitHub (`v` followed by the version, for example `v2.0.0b1`)
+   - For a pre-release (`b`, `a` or `rc` version), tick "Set as a pre-release". `pip install folioclient` skips pre-release versions unless asked with `--pre`
    - Approve submit workflow to publish to pypi
-5. Update GitHub release notes
+6. Update GitHub release notes
+
+Publishing a release moves the `stable` docs branch to that tag, except for pre-releases, and except when the release is older than the version `stable` is already on (for example a 1.x patch after 2.0).
 
 ## Getting Help
 
