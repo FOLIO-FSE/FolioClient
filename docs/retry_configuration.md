@@ -189,7 +189,9 @@ FolioClient 1.x could also retry a 403 several more times with exponential backo
 
 ## Stale-Connection Recovery
 
-If a request fails with `RemoteProtocolError` (typically a keep-alive connection that the server or a proxy has already closed), FolioClient closes the HTTP client, creates a new one, and retries the request once immediately. This happens regardless of `RetryPolicy`. If it fails again, `RemoteProtocolError` is treated like any other transient failure by the backoff layer.
+If a request fails with `RemoteProtocolError` (typically a keep-alive connection that the server or a proxy has already closed), FolioClient retries the request once, immediately, on the same client. The connection pool discards the broken connection, so the retry opens a new one, and other requests sharing the client are not disturbed. If that also fails, the client is rebuilt (once, even if several threads or tasks fail together) and the request is tried a last time. The failed client is not closed straight away, because other calls may still be using it; it is closed when the `FolioClient` is closed. This happens regardless of `RetryPolicy`. If it still fails, `RemoteProtocolError` is treated like any other transient failure by the backoff layer.
+
+Writes (`folio_post`, `folio_put`, `folio_delete` and their async versions) are replayed this way only with `idempotent=True`. A server can also drop a connection after it has received and processed a request, so repeating a write is not always safe.
 
 ## Monitoring Retries
 
@@ -231,7 +233,7 @@ client.folio_delete(f"/users/{user_id}", idempotent=True)
 await client.folio_post_async("/users", payload, idempotent=True)  # only if your request is safe to repeat
 ```
 
-The call is then retried with the client's `RetryPolicy`, exactly like `folio_get`, including `status_codes`. If `max_retries` is 0 (the default) the flag only matters for a response that sends `Retry-After` (see [When the server asks for a retry](#when-the-server-asks-for-a-retry)). The stale-connection replay (one immediate retry on `RemoteProtocolError`) already applies to all methods and does not need the flag.
+The call is then retried with the client's `RetryPolicy`, exactly like `folio_get`, including `status_codes`. If `max_retries` is 0 (the default) the flag only matters for a response that sends `Retry-After` (see [When the server asks for a retry](#when-the-server-asks-for-a-retry)). The stale-connection replay (one immediate retry on `RemoteProtocolError`) also needs the flag for writes; see [Stale-Connection Recovery](#stale-connection-recovery).
 
 ## Custom Methods with Retry Protection
 

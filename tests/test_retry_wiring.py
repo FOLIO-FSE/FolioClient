@@ -13,7 +13,11 @@ import httpx2
 import pytest
 
 from folioclient import FolioClient, RetryPolicy
-from folioclient.exceptions import FolioInternalServerError, FolioPermissionError
+from folioclient.exceptions import (
+    FolioInternalServerError,
+    FolioPermissionError,
+    FolioProtocolError,
+)
 
 GATEWAY = "https://folio.test"
 _RealClient = httpx2.Client
@@ -238,19 +242,41 @@ async def test_folio_get_async_does_not_retry_500(make_client):
     assert script.thing_calls == 1
 
 
-def test_remote_protocol_error_rebuilds_client_once_without_policy(make_client):
+def test_remote_protocol_error_retries_on_the_same_client_without_policy(make_client):
     """Stale-connection recovery is independent of RetryPolicy (default: no retries)."""
     script = Script(httpx2.RemoteProtocolError("closed"))
     client = make_client(script)
     with client:
         first = client.httpx_client
         assert client.folio_get("/thing") == {"ok": 1}
+        assert client.httpx_client is first
+        assert script.thing_calls == 2
+
+
+def test_a_second_remote_protocol_error_rebuilds_the_client(make_client):
+    script = Script(httpx2.RemoteProtocolError("closed"), httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
+    with client:
+        first = client.httpx_client
+        assert client.folio_get("/thing") == {"ok": 1}
         assert client.httpx_client is not first
+        assert script.thing_calls == 3
 
 
 @pytest.mark.asyncio
-async def test_async_remote_protocol_error_rebuilds_async_client(make_client):
+async def test_async_remote_protocol_error_retries_on_the_same_client(make_client):
     script = Script(httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
+    async with client:
+        first = client.async_httpx_client
+        assert await client.folio_get_async("/thing") == {"ok": 1}
+        assert client.async_httpx_client is first
+        assert script.thing_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_async_second_remote_protocol_error_rebuilds_the_client(make_client):
+    script = Script(httpx2.RemoteProtocolError("closed"), httpx2.RemoteProtocolError("closed"))
     client = make_client(script)
     async with client:
         first = client.async_httpx_client
@@ -334,6 +360,31 @@ _ASYNC_WRITES = [
     pytest.param(lambda c, **kw: c.folio_delete_async("/thing", **kw), id="delete"),
 ]
 _WRITE_POLICY = RetryPolicy(jitter=0, max_retries=2, initial_delay=1)
+
+
+@pytest.mark.parametrize("write", _WRITES)
+def test_writes_are_not_replayed_after_a_dropped_connection(make_client, write):
+    script = Script(httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
+    with pytest.raises(FolioProtocolError):
+        write(client)
+    assert script.thing_calls == 1
+
+
+@pytest.mark.parametrize("write", _WRITES)
+def test_idempotent_writes_are_replayed_after_a_dropped_connection(make_client, write):
+    script = Script(httpx2.RemoteProtocolError("closed"))
+    write(make_client(script), idempotent=True)
+    assert script.thing_calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", _ASYNC_WRITES)
+async def test_async_writes_are_not_replayed_after_a_dropped_connection(make_client, write):
+    script = Script(httpx2.RemoteProtocolError("closed"))
+    with pytest.raises(FolioProtocolError):
+        await write(make_client(script))
+    assert script.thing_calls == 1
 
 
 @pytest.mark.parametrize("write", _WRITES)

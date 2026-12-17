@@ -186,7 +186,7 @@ Backoff retries handle:
 - **Server errors** (429, 502, 503, 504)
 - **Connection errors** and **timeouts**
 
-Two things always happen, with no configuration: a dropped connection (`RemoteProtocolError`) recreates the HTTP client and retries once, and a 403 is replayed once after a short delay.
+Two things always happen, with no configuration: a dropped connection (`RemoteProtocolError`) is retried once on a new connection (reads, and writes with `idempotent=True`), and a 403 is replayed once after a short delay.
 
 :::{note}
 401 errors (authentication) are handled by the `httpx2` auth flow process that manages your FOLIO access token. If a 401 error is returned by FOLIO after your have previously authenticated, FolioClient will attempt to re-authenticate you and re-submit the original request. For more information, see the [authentication](./authentication) docs.
