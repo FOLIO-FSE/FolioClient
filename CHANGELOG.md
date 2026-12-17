@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## v2.0.0
 
 ### Changed (breaking)
-- Replaced the `httpx` dependency with [`httpx2`](https://github.com/pydantic/httpx2) (`httpx2>=2.18.1`). Closes [#157](https://github.com/FOLIO-FSE/FolioClient/issues/157). There is no compatibility period.
+- Replaced the `httpx` dependency with [`httpx2`](https://github.com/pydantic/httpx2) (`httpx2>=2.18.1,<3`; the upper bound is there because FolioClient reads one httpx2 internal, `httpx2._multipart.MultipartStream`, to replay file uploads). Closes [#157](https://github.com/FOLIO-FSE/FolioClient/issues/157). There is no compatibility period.
   - Clients returned by `FolioClient.get_folio_http_client` and `get_folio_http_client_async` are now `httpx2.Client` / `httpx2.AsyncClient`. `FolioAuth` is an `httpx2.Auth` subclass.
   - Exception handling: change `except httpx.X` to `except httpx2.X` (for example `httpx2.HTTPStatusError`, `httpx2.ConnectError`).
   - Timeouts: pass an `httpx2.Timeout`, a float, or a dict. Passing an `httpx.Timeout` raises a clear `TypeError`.
@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Transient failures now also include timeouts, `ReadError`/`WriteError` and 429 (with `Retry-After` honored), in addition to `ConnectError` and 502/503/504.
   - **Removed**: `folio_retry_on_server_error`, `folio_retry_on_auth_error`, `folio_retry_all_errors`, `should_retry_server_error`, `should_retry_auth_error`, `ServerErrorRetryCondition`, `AuthErrorRetryCondition`, `auth_refresh_callback`, `get_server_retry_config`, `get_auth_retry_config`.
   - **Removed**: the `FOLIOCLIENT_*_AUTH_ERROR_*` variables and the legacy un-prefixed `SERVER_ERROR_*` / `AUTH_ERROR_*` variables. 401/403 handling lives entirely in `FolioAuth` (one refresh/replay for 401, one delayed replay for 403), so auth retries no longer multiply with server retries. Setting any of the removed variables emits a `DeprecationWarning` (from `RetryPolicy.from_env()`, so when the client is created) and has no other effect.
+
+### Removed
+- The `jsonref` dependency. Nothing has imported it since 1.1.0, when schema dereferencing moved to an internal resolver, but it was still installed with FolioClient.
 
 ### Fixed
 - `handle_remote_protocol_error` rebuilt the async client under the wrong attribute (`httpx_async_client` instead of `async_httpx_client`), so the replacement client was never used after a `RemoteProtocolError` in async calls. Also back-ported to v1.1.2.

@@ -49,8 +49,6 @@ jinja2==3.1.6
     #   myst-parser
     #   pydata-sphinx-theme
     #   sphinx
-jsonref==1.1.0
-    # via folioclient
 markdown-it-py==4.4.0
     # via
     #   mdit-py-plugins
