@@ -2116,8 +2116,9 @@ def test_construct_timeout_accepts_httpx2_float_and_dict():
 def test_construct_timeout_rejects_legacy_httpx_timeout():
     """A Timeout from the old httpx package gets a clear error, not a late httpx2 TypeError."""
     legacy_cls = type("Timeout", (), {"__module__": "httpx._config"})
+    legacy_timeout = legacy_cls()
     with pytest.raises(TypeError, match="httpx2.Timeout"):
-        FolioClient._construct_timeout(legacy_cls())
+        FolioClient._construct_timeout(legacy_timeout)
 
 
 @pytest.mark.parametrize("verify", [True, False, "ctx"])
