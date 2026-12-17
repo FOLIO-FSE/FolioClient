@@ -54,7 +54,6 @@ uv sync --extra orjson  # For experimental performance features
 
 * **Python 3.11+**: Required for modern async/await and type hints
 * **httpx2**: Modern HTTP client for sync and async requests  
-* **jsonref**: JSON reference resolution for FOLIO schemas
 * **pyyaml**: YAML processing support
 
 ### Optional Dependencies
