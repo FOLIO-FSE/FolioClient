@@ -254,7 +254,8 @@ class RetryPolicy:
         delay = wait_exponential(
             multiplier=self.initial_delay, exp_base=self.factor, max=self.max_wait
         )(state)
-        delay *= 1 + random.uniform(0, self.jitter)  # noqa: S311 - jitter, not security
+        # Jitter, not security, so a non-cryptographic generator is fine.
+        delay *= 1 + random.uniform(0, self.jitter)  # noqa: S311
         exc = state.outcome.exception() if state.outcome else None
         requested = _retry_after(exc)
         if requested is not None:
