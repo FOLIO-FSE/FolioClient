@@ -66,6 +66,8 @@ With `ssl_verify=True` (the default), FolioClient 2.0 verifies certificates agai
   folio = FolioClient(..., ssl_verify=ctx)
   ```
 
+- Verifying through the operating system trust store can add some startup overhead when you create multiple clients. See [TLS startup overhead](performance.md#tls-startup-overhead).
+
 - On **Python 3.13 and later**, `httpx2` also applies stricter certificate validation, so a certificate that was accepted before may be rejected. If you see new certificate errors after upgrading, check the certificate chain first.
 
 ### Retries
