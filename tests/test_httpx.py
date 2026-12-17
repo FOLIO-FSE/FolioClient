@@ -1048,8 +1048,9 @@ def test_403_is_not_replayed_when_retry_forbidden_is_false():
         fa = FolioAuth(params)
         gen = fa.sync_auth_flow(httpx2.Request("GET", "https//folio/x"))
         next(gen)
+        response = DummyResponse(status_code=403)
         with pytest.raises(StopIteration):
-            gen.send(DummyResponse(status_code=403))
+            gen.send(response)
 
 
 @pytest.mark.asyncio
@@ -1063,8 +1064,9 @@ async def test_async_403_is_not_replayed_when_retry_forbidden_is_false():
         fa = FolioAuth(params)
         agen = fa.async_auth_flow(httpx2.Request("GET", "https//folio/x"))
         await agen.__anext__()
+        response = DummyResponse(status_code=403)
         with pytest.raises(StopAsyncIteration):
-            await agen.asend(DummyResponse(status_code=403))
+            await agen.asend(response)
 
 
 def test_retry_forbidden_false_does_not_affect_401_refresh():

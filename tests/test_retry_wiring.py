@@ -310,8 +310,9 @@ async def test_folio_get_all_async_retries_a_failed_page(make_client, query):
 def test_status_codes_apply_through_a_real_client(sleep, make_client):
     narrow = RetryPolicy(jitter=0, max_retries=3, initial_delay=1, status_codes={503})
     script = Script(_resp(502))
+    client = make_client(script, narrow)
     with pytest.raises(httpx2.HTTPStatusError):
-        make_client(script, narrow).folio_get("/thing")
+        client.folio_get("/thing")
     assert script.thing_calls == 1
 
     wide = RetryPolicy(jitter=0, max_retries=3, initial_delay=1, status_codes={500})
@@ -339,8 +340,9 @@ _WRITE_POLICY = RetryPolicy(jitter=0, max_retries=2, initial_delay=1)
 @patch("time.sleep")
 def test_writes_are_not_retried_by_default(sleep, make_client, write):
     script = Script(_resp(503), _resp(503))
+    client = make_client(script, _WRITE_POLICY)
     with pytest.raises(httpx2.HTTPStatusError):
-        write(make_client(script, _WRITE_POLICY))
+        write(client)
     assert script.thing_calls == 1
     sleep.assert_not_called()
 
@@ -358,16 +360,18 @@ def test_idempotent_writes_are_retried(sleep, make_client, write):
 @patch("time.sleep")
 def test_idempotent_write_gives_up_after_max_retries(sleep, make_client, write):
     script = Script(_resp(503), _resp(503), _resp(503))
+    client = make_client(script, _WRITE_POLICY)
     with pytest.raises(httpx2.HTTPStatusError):
-        write(make_client(script, _WRITE_POLICY), idempotent=True)
+        write(client, idempotent=True)
     assert script.thing_calls == 3
 
 
 @patch("time.sleep")
 def test_idempotent_write_with_default_policy_does_not_retry(sleep, make_client):
     script = Script(_resp(503))
+    client = make_client(script)
     with pytest.raises(httpx2.HTTPStatusError):
-        make_client(script).folio_post("/thing", {"a": 1}, idempotent=True)
+        client.folio_post("/thing", {"a": 1}, idempotent=True)
     assert script.thing_calls == 1
 
 
@@ -375,8 +379,9 @@ def test_idempotent_write_with_default_policy_does_not_retry(sleep, make_client)
 @patch("time.sleep")
 def test_writes_with_retry_after_are_not_retried_without_the_flag(sleep, make_client, write):
     script = Script(_resp(503, **{"Retry-After": "5"}))
+    client = make_client(script)
     with pytest.raises(httpx2.HTTPStatusError):
-        write(make_client(script))
+        write(client)
     assert script.thing_calls == 1
 
 
@@ -398,8 +403,9 @@ def test_writes_survive_a_sidecar_that_has_not_forwarded_the_request(sleep, make
 @patch("time.sleep")
 def test_writes_do_not_retry_the_sidecar_egress_503(sleep, make_client, write):
     script = Script(_sidecar_resp("authorization_error"))
+    client = make_client(script)
     with pytest.raises(httpx2.HTTPStatusError):
-        write(make_client(script))
+        write(client)
     assert script.thing_calls == 1
 
 
@@ -414,8 +420,9 @@ def test_idempotent_writes_honor_retry_after_with_retries_off(sleep, make_client
 @patch("time.sleep")
 def test_idempotent_write_does_not_retry_500(sleep, make_client):
     script = Script(_resp(500))
+    client = make_client(script, _WRITE_POLICY)
     with pytest.raises(FolioInternalServerError):
-        make_client(script, _WRITE_POLICY).folio_put("/thing", {"a": 1}, idempotent=True)
+        client.folio_put("/thing", {"a": 1}, idempotent=True)
     assert script.thing_calls == 1
 
 
@@ -425,8 +432,9 @@ async def test_async_writes_default_and_idempotent(make_client, write):
     policy = RetryPolicy(jitter=0, max_retries=2, initial_delay=0.001)
 
     script = Script(_resp(503))
+    client = make_client(script, policy)
     with pytest.raises(httpx2.HTTPStatusError):
-        await write(make_client(script, policy))
+        await write(client)
     assert script.thing_calls == 1
 
     script = Script(_resp(503), httpx2.ConnectError("refused"))
@@ -473,7 +481,8 @@ def test_forbidden_replay_setting_is_per_client(sleep, make_client, monkeypatch)
     calls = {}
     for name, kwargs in (("replaying", {}), ("strict", {"retry_forbidden": False})):
         script = Script(_resp(403), _resp(403))
+        client = make_client(script, **kwargs)
         with pytest.raises(FolioPermissionError):
-            make_client(script, **kwargs).folio_get("/thing")
+            client.folio_get("/thing")
         calls[name] = script.thing_calls
     assert calls == {"replaying": 2, "strict": 1}
