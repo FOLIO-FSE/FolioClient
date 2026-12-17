@@ -382,8 +382,9 @@ def test_idempotent_writes_are_replayed_after_a_dropped_connection(make_client, 
 @pytest.mark.parametrize("write", _ASYNC_WRITES)
 async def test_async_writes_are_not_replayed_after_a_dropped_connection(make_client, write):
     script = Script(httpx2.RemoteProtocolError("closed"))
+    client = make_client(script)
     with pytest.raises(FolioProtocolError):
-        await write(make_client(script))
+        await write(client)
     assert script.thing_calls == 1
 
 

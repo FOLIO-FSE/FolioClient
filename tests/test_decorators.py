@@ -648,8 +648,9 @@ class TestRemoteProtocolErrorRecovery:
     def test_a_third_failure_is_raised(self):
         client = self._client()
         method, calls = self._flaky(3)
+        wrapped = handle_remote_protocol_error(method)
         with pytest.raises(httpx2.RemoteProtocolError):
-            handle_remote_protocol_error(method)(client)
+            wrapped(client)
         assert calls["n"] == 3
 
     def test_no_persistent_client_means_no_rebuild(self):
@@ -727,8 +728,9 @@ class TestRemoteProtocolErrorRecovery:
             calls["n"] += 1
             raise httpx2.RemoteProtocolError("dropped")
 
+        wrapped = handle_remote_protocol_error(post)
         with pytest.raises(httpx2.RemoteProtocolError):
-            handle_remote_protocol_error(post)(client)
+            wrapped(client)
         assert calls["n"] == 1
 
     def test_writes_are_replayed_with_the_idempotent_flag(self):
