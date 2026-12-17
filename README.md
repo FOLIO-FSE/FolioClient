@@ -4,7 +4,7 @@ FolioClient is a modern, async-capable Python library that provides a comprehens
 
 ## What's new in 2.0
 
-FolioClient 2.0 replaces `httpx` with `httpx2` and reworks retries. Some of the fixes were also released for 1.x, so the table shows where each change is available:
+FolioClient 2.0 replaces `httpx` with `httpx2` and refactors retries. Some of the fixes were also released for 1.x, so the table shows where each change is available:
 
 | Change | 2.0 | In 1.x |
 |--------|-----|--------|
@@ -517,9 +517,11 @@ FolioClient v2.0.0 replaces `httpx` with [`httpx2`](https://github.com/pydantic/
 ```python
 # before
 import httpx
+
 folio = FolioClient(..., timeout=httpx.Timeout(10.0))
 # after
 import httpx2
+
 folio = FolioClient(..., timeout=httpx2.Timeout(10.0))
 ```
 
