@@ -46,6 +46,10 @@ with FolioClient(...) as client:
         users = client.folio_get("/users", "users", limit=10, offset=i*10)
 ```
 
+### TLS startup overhead
+
+With `ssl_verify=True` (the default), FolioClient 2.0 verifies certificates through the operating system trust store. Depending on the platform, this can add some startup overhead when you create multiple clients or open many connections at once. Requests on connections that are already open are not affected. If startup time matters for your workload, you can pass your own `ssl.SSLContext` as `ssl_verify`; see [TLS / SSL Verification](authentication.md#tls-ssl-verification).
+
 ### Timeout Configuration
 
 FolioClient provides granular timeout control for different aspects of HTTP connections. You can configure timeouts using environment variables, constructor parameters, or httpx2.Timeout objects.
