@@ -19,9 +19,9 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Lint with ruff
       run: |
-        uv run --locked ruff check
+        uv run --locked --no-build ruff check
     - name: Test with pytest
       env:
         GITHUB_TOKEN: ${{ secrets.TESTS_GITHUB_TOKEN }}
       run: |
-        uv run --locked pytest
+        uv run --locked --no-build pytest
