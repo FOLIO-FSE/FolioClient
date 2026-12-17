@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## v2.0.0
+## v2.0.0b1
+
+Beta release of 2.0.0. Install it with `pip install --pre folioclient` or `pip install folioclient==2.0.0b1`; `pip install folioclient` still gets 1.x. Please report problems on the issue tracker.
 
 ### Changed (breaking)
 - Replaced the `httpx` dependency with [`httpx2`](https://github.com/pydantic/httpx2) (`httpx2>=2.18.1,<3`; the upper bound is there because FolioClient reads one httpx2 internal, `httpx2._multipart.MultipartStream`, to replay file uploads). Closes [#157](https://github.com/FOLIO-FSE/FolioClient/issues/157). There is no compatibility period.

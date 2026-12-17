@@ -5,7 +5,7 @@ on:
     types: [published]
   push:
     branches:
-      - main
+      - master
 
 permissions:
   contents: write
@@ -33,14 +33,20 @@ jobs:
           fi
 
       - name: Handle Release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' && !github.event.release.prerelease
         run: |
           git fetch origin
+          NEW="${GITHUB_REF#refs/tags/v}"
+          CURRENT=$(git show origin/stable:pyproject.toml | sed -n 's/^version = "\(.*\)"/\1/p')
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$NEW" | sort -V | tail -n1)" != "$NEW" ]; then
+            echo "Release $NEW is older than stable ($CURRENT); leaving stable alone."
+            exit 0
+          fi
           git checkout stable
           git reset --hard ${GITHUB_REF#refs/tags/}
           git push origin stable --force
 
-      - name: Handle Commit to Main
+      - name: Handle Commit to Master
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '!stable-docs')
         run: |
           git fetch origin
